@@ -1,5 +1,5 @@
 """Maneja la app dentro del emulador con las herramientas de Chrome y revisa que todo funcione."""
-import json, re, subprocess, time, urllib.request
+import json, re, subprocess, time, urllib.request, zipfile
 import websocket
 
 APP = "com.nataliagonza.retoque3d"
@@ -84,6 +84,18 @@ p.js("document.querySelector('[data-a=extruir]').click()")
 p.espera("Math.abs(prueba.G.caja(prueba.D.piezas).tam[2]-%f)<.01" % (antes + 5))
 foto("extruida")
 
+# Pintar con el dedo: un deslizamiento real sobre la pared del soporte
+p.js("document.querySelector('nav [data-u=pintar]').click()")
+time.sleep(1)
+adb("shell", "uiautomator", "dump", "/sdcard/v.xml")
+m = re.search(r'class="android.webkit.WebView"[^>]*bounds="\[(\d+),(\d+)\]', adb("shell", "cat", "/sdcard/v.xml"))
+ok("ubica la app en la pantalla", bool(m))
+dx, dy = map(int, m.groups())
+a, b = (p.js("prueba.V.enPantalla([%d,16,34]).map(x=>x*devicePixelRatio)" % x) for x in (-12, 12))
+adb("shell", "input", "swipe", *(str(round(v)) for v in (a[0] + dx, a[1] + dy, b[0] + dx, b[1] + dy, 600)))
+p.espera("prueba.D.piezas[0].pintura?.some(c=>c.length>2)")
+foto("pintada")
+
 # Guardar en Descargas y volver a abrir ese archivo desde otra app
 p.js("document.querySelector('#exportar').click()")
 foto("exportar")
@@ -93,10 +105,13 @@ time.sleep(2)
 adb("pull", "/sdcard/Download/Soporte.3mf", "capturas/Soporte.3mf")
 with open("capturas/Soporte.3mf", "rb") as f:
     ok("el 3MF guardado es un ZIP válido", f.read(2) == b"PK")
+modelo = zipfile.ZipFile("capturas/Soporte.3mf").read("3D/3dmodel.model").decode()
+ok("el 3MF lleva la pintura", bool(re.search(r'paint_color="[0-9A-F]{3,}"', modelo)))
 adb("shell", "input", "keyevent", "KEYCODE_HOME")
 adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-n", f"{APP}/.MainActivity", "-t", "application/octet-stream", "-d", f"content://media/external/downloads/{num}")
 p.espera("prueba.D.piezas.length===1&&document.querySelector('#aviso').textContent==='Listo para editar.'")
 ok("abre un archivo de otra app", abs(p.js("prueba.G.caja(prueba.D.piezas).tam[2]") - antes - 5) < .01)
+ok("y conserva la pintura", p.js("prueba.D.piezas[0].pintura.some(c=>c.length>2)"))
 foto("abierto")
 
 # El trabajo sobrevive a un cierre forzado

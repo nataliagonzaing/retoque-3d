@@ -3,6 +3,8 @@ import Fabrica from '../lib/manifold.js';
 import binario from '../lib/manifold-wasm.js';
 import * as G from './malla.js';
 import * as V from './escena.js';
+import * as C from './pintura.js';
+const { bola, franja, codigo, cambiarBase } = C;
 import { leer, escribirSTL, escribir3MF, COLORES } from './formatos.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -17,21 +19,22 @@ let D = { piezas: [], filamentos: COLORES.slice(), nombre: 'Pieza' }, atras = []
 const o = { // lo último que se usó en cada herramienta
   soloPlana: false, d: 5, margen: 0, eje: 2, giro: 0, modo: 'girar', mov: [0, 0, 0], igual: true, tam: null, corte: null, queda: 'dos',
   tipo: 'agujero', op: 'resta', pasante: true, lugar: null, vuelta: 0, dx: 0, dy: 0, letra: 'recta', texto: 'Hola',
+  pinta: { modo: 'pincel', tinta: 2, pincel: 5, cuida: false, desde: 0, hasta: 2, num: -1 },
   f: { ancho: 10, largo: 10, alto: 5, punta: 4, agujero: 5, grosor: 3, hundir: .1 },
 };
 const visibles = () => D.piezas.filter(p => p.visible !== false), elegidas = () => activa < 0 ? D.piezas.map((_, i) => i) : [activa];
 const nombre = i => D.piezas[i].nombre || 'Pieza ' + (i + 1);
 
 function cambiar(piezas, extra = {}) {
-  atras.push(D); if (atras.length > 40) atras.shift(); adelante = [];
-  while (atras.length > 3 && atras.reduce((s, d) => s + d.piezas.reduce((x, p) => x + p.v.byteLength + p.t.byteLength, 0), 0) > 4e8) atras.shift();
+  atras.push(D); if (atras.length > 150) atras.shift(); adelante = [];
+  for (const pesa = () => { const u = new Set(atras.flatMap(d => d.piezas.flatMap(p => [p.v.buffer, p.t.buffer]))); let s = 0; for (const b of u) s += b.byteLength; return s; }; atras.length > 3 && pesa() > 4e8;) atras.shift(); // lo compartido se cuenta una vez
   D = { ...D, piezas, ...extra }; refrescar();
 }
 function refrescar() {
   if (activa >= D.piezas.length) activa = -1; soltar(); pintar(); panel(); guardarLuego();
 }
 const pintar = () => V.mostrar(D.piezas, D.filamentos, D.piezas.length > 1 && ['tamano', 'ubicar', 'piezas', 'cortar'].includes(util) ? activa : -1);
-function soltar() { sel = null; o.lugar = null; o.tam = null; o.giro = 0; o.mov = [0, 0, 0]; o.corte = null; V.resaltar(); V.fantasma(); V.ponerFlecha(); V.planoCorte(); }
+function soltar() { sel = null; o.pinta.num = -1; V.verTrazo(); o.lugar = null; o.tam = null; o.giro = 0; o.mov = [0, 0, 0]; o.corte = null; V.resaltar(); V.fantasma(); V.ponerFlecha(); V.planoCorte(); }
 function volver(de, a) { if (!de.length) return; a.push(D); D = de.pop(); refrescar(); }
 
 /* ---------- avisos y espera ---------- */
@@ -46,6 +49,7 @@ const cerrada = p => p.cerrada || (avisar('Esta malla tiene huecos que no pude c
 /* ---------- herramientas ---------- */
 const UTIL = {
   cara: ['Cara', 'M4 15.500 12 20l8-4.500M4 15.500 12 11l8 4.500M12 11V3M9 6l3-3 3 3'],
+  pintar: ['Pintar', 'M14.500 4.500 19.500 9.500 11 18H6v-5zM12 7l5 5M3.500 21h17'],
   tamano: ['Tamaño', 'M4 20h9v-9H4zM13 4h7v7M20 4l-6 6'],
   ubicar: ['Ubicar', 'M20 12a8 8 0 1 1-2.500-5.800M20 3v4.500h-4.500'],
   forma: ['Formas', 'M12 3l7 4v8l-7 4-7-4V7zM5 7l7 4 7-4M12 11v8'],
@@ -82,10 +86,19 @@ function panel() {
     else {
       const z = zs(), area = z.reduce((s, x) => s + x.area, 0), dentro = o.d < 0, curva = z.some(x => !x.plana);
       h = `<div class="fila">${paso('d', dentro ? 'Hundir' : 'Extruir', o.d, 'mm', .2)}${curva ? '' : paso('margen', 'Margen del borde', o.margen, 'mm', .2)}</div>
-      <div class="fila"><button class="lleno${dentro ? ' rojo' : ''}" data-a="extruir" ${o.d ? '' : 'disabled'}>${dentro ? 'Hundir' : 'Extruir'} ${n1(Math.abs(o.d), 2)} mm</button><button class="linea fijo" data-a="nada">Soltar</button></div>
-      <div class="fila"><div class="dato">${z.length > 1 ? z.length + ' caras' : 'Cara'} de ${n1(area, 0)} mm²<button class="linea" data-a="apoyar" ${curva ? 'disabled' : ''}>Apoyar en cama</button></div><div class="dato fijo">Pintar con el filamento<div class="tintas">${muestras('pintar', -1)}</div></div></div>`;
+      <button class="lleno${dentro ? ' rojo' : ''}" data-a="extruir" ${o.d ? '' : 'disabled'}>${dentro ? 'Hundir' : 'Extruir'} ${n1(Math.abs(o.d), 2)} mm</button>
+      <div class="fila"><button class="linea" data-a="apoyar" ${curva ? 'disabled' : ''}>Apoyar en la cama</button><button class="linea" data-a="nada">Soltar</button></div>
+      <p class="nota">${z.length > 1 ? z.length + ' caras' : 'Cara'} de ${n1(area, 0)} mm²</p>`;
       guia = curva ? 'La superficie crece pareja' : 'Arrastrá la flecha o sumá otra cara';
     }
+  } else if (util === 'pintar') {
+    const q = o.pinta, listo = q.modo === 'franja' && D.piezas[q.num];
+    guia = { pincel: 'Un dedo pinta, con dos girás', cara: 'Tocá la cara que querés pintar', franja: 'Tocá la pieza a la altura que querés', toda: 'Tocá la pieza que querés pintar' }[q.modo];
+    h = `${seg('modoP', [['pincel', 'Pincel'], ['cara', 'Cara'], ['franja', 'Franja'], ['toda', 'Toda']], q.modo)}
+    <div class="fila"><div class="tintas">${muestras('tinta', q.tinta)}</div><button class="linea fijo" data-a="colores">Colores</button></div>
+    ${q.modo === 'pincel' ? `<div class="fila"><input type="range" id="i-pincelR" data-r="pincel" min="1" max="30" step="0.5" value="${q.pincel}" aria-label="Tamaño del pincel"><div class="fijo" style="width:150px">${paso('pincel', 'Tamaño', q.pincel, 'mm', .5)}</div></div><label class="marca"><input type="checkbox" id="i-cuida" ${q.cuida ? 'checked' : ''}>No pasarme de la cara</label>` : ''}
+    ${q.modo === 'franja' ? `<div class="fila">${paso('desde', 'Desde', q.desde, 'mm', .2)}${paso('hasta', 'Hasta', q.hasta, 'mm', .2)}</div><button class="lleno" data-a="franja" ${listo ? '' : 'disabled'}>Pintar la franja</button>` : ''}
+    <button class="linea" data-a="despintar" ${D.piezas.some(p => p.pintura) ? '' : 'disabled'}>Quitar toda la pintura</button>`;
   } else if (util === 'tamano') {
     const c = G.caja(elegidas().map(i => D.piezas[i])), t = o.tam || c.tam; o.base = c;
     h = `${ambito()}<div class="fila">${['Ancho X', 'Largo Y', 'Alto Z'].map((n, k) => paso('t' + k, n, t[k], '', 1)).join('')}</div>
@@ -131,7 +144,7 @@ function panel() {
 /* ---------- cara ---------- */
 const zs = () => G.zonas(D.piezas[sel.num], sel.tris);
 function verCara() { // muestra cómo va a quedar antes de tocar la pieza
-  const p = D.piezas[sel.num], z = zs(), a = z.find(x => x.tris.includes(sel.toque.tri)) || z[z.length - 1]; let cs = []; try { if (o.d) cs = z.map(x => G.prisma(p, x, o.d, o.margen)).filter(Boolean); } catch (e) { avisar(MENSAJE[e.message] || 'Esa medida no se puede.'); }
+  const p = D.piezas[sel.num], z = zs(), a = z.find(x => x.tris.includes(sel.toque.tri)) || z[z.length - 1]; let cs = []; try { if (o.d) cs = G.cuerpos(p, z, o.d, o.margen); } catch (e) { avisar(MENSAJE[e.message] || 'Esa medida no se puede.'); }
   V.resaltar(p, sel.tris); V.fantasma(cs, o.d < 0); const c = a.plana ? a.c : sel.toque.p, n = a.plana ? a.n : G.unidad(G.normalTri(p, sel.toque.tri));
   V.ponerFlecha(G.suma(c, n, o.d), n, (o.d > 0 ? '+' : '') + n1(o.d, 2) + ' mm', o.d < 0);
 }
@@ -141,6 +154,29 @@ function tocarCara(h) {
   else { const r = G.caraDe(p, h.tri, o.soloPlana); if (sel?.num === h.num) r.forEach(i => sel.tris.add(i)); else { sel = { num: h.num, tris: r }; o.d ||= 5; } sel.toque = h; }
   verCara(); panel();
 }
+
+/* ---------- pintar ---------- */
+let trazo = null; const tinta = p => o.pinta.tinta === p.color ? 0 : o.pinta.tinta + 1; // pintar con el color de la pieza es borrar
+const conPieza = (num, q) => cambiar(D.piezas.map((x, i) => i === num ? q : x));
+function pincelar(que, h) { // un trazo: empieza, sigue, se muestra y termina
+  if (que === 'empieza') { const p = D.piezas[h.num]; trazo = { num: h.num, p, arboles: new Map(), k: tinta(p), dentro: o.pinta.cuida ? G.caraDe(p, h.tri) : null, r: o.pinta.pincel / 2 }; trazo.lim = Math.min(.45, Math.max(.2, trazo.r / 8)); }
+  if (!trazo) return; const t = trazo;
+  if (que === 'empieza' || que === 'sigue') {
+    if (!h || h.num !== t.num) { t.ult = null; return; } const u = t.ult, largo = u ? Math.hypot(...G.resta(h.p, u.p)) : 0, salto = !u || largo > 6 * t.r + 6, n = salto ? 1 : Math.ceil(largo / (t.r * .4));
+    for (let i = 1; i <= n; i++) { const c = salto ? h.p : G.suma(u.p, G.resta(h.p, u.p), i / n); t.toco = G.pincelada(t.p, t.arboles, bola(c, t.r), salto || i === n ? [h.tri, ...(salto ? [] : t.toco)] : t.toco, h.n, t.k, t.lim, t.dentro); }
+    t.ult = h; if (que === 'sigue') return;
+  }
+  if (que === 'anula') { trazo = null; V.verTrazo(); return V.verPincel(); }
+  if (que === 'termina') { trazo = null; V.verPincel(); if (t.arboles.size) conPieza(t.num, G.conPintura(t.p, t.arboles)); return; }
+  V.verTrazo(t.num, t.arboles, D.filamentos); if (t.ult) V.verPincel(t.ult, t.r, D.filamentos[o.pinta.tinta]);
+}
+function tocarPintura(h) {
+  if (!h) return; const p = D.piezas[h.num], q = o.pinta;
+  if (q.modo === 'cara') { const c = codigo(tinta(p)), t = Array.from(p.pintura || Array(p.t.length / 3).fill('')); for (const i of G.caraDe(p, h.tri)) t[i] = c; conPieza(h.num, { ...p, pintura: t.some(Boolean) ? t : null }); }
+  else if (q.modo === 'toda') conPieza(h.num, { ...p, color: q.tinta, pintura: null });
+  else if (q.modo === 'franja') { const a = q.hasta - q.desde, z = Math.round((h.p[2] - a / 2) * 5) / 5; q.num = h.num; q.desde = Math.max(0, z); q.hasta = q.desde + a; verFranja(); panel(); }
+}
+function verFranja() { const q = o.pinta, p = D.piezas[q.num]; if (p && q.modo === 'franja') V.verTrazo(q.num, G.pintarZona(p, franja(q.desde, q.hasta), q.tinta + 1, .5), D.filamentos); }
 
 /* ---------- tamaño, giro, movimiento ---------- */
 const escala = () => { const { base: c, tam: t } = o, k = t.map((x, i) => x / c.tam[i]); return [k[0], 0, 0, 0, 0, k[1], 0, 0, 0, 0, k[2], 0, c.centro[0] * (1 - k[0]), c.centro[1] * (1 - k[1]), c.min[2] * (1 - k[2]), 1]; };
@@ -184,14 +220,16 @@ function ubicar(h) {
 /* ---------- acciones ---------- */
 const A = {
   soloPlana(x) { o.soloPlana = x === 'true'; panel(); }, nada() { soltar(); panel(); },
-  extruir() { const { num, tris } = sel, p = D.piezas[num]; trabajar(o.d > 0 ? 'Extruyendo…' : 'Hundiendo…', () => { const q = G.extruir(p, tris, o.d, o.margen); cambiar(D.piezas.map((x, i) => i === num ? q : x)); avisar('Listo. Si no era eso, tocá deshacer.'); }); },
+  extruir() { const { num, tris } = sel, p = D.piezas[num]; trabajar(o.d > 0 ? 'Extruyendo…' : 'Hundiendo…', () => { const q = G.extruir(p, tris, o.d, o.margen); o.d = 5; o.margen = 0; conPieza(num, q); avisar('Listo. Si no era eso, tocá deshacer.'); }); },
   apoyar() { // gira para que la cara mire hacia abajo
     const n = zs()[0].n, v = G.cruz(n, [0, 0, -1]), s = Math.hypot(...v), c = -n[2]; let m;
     if (s < 1e-6) m = c > 0 ? null : rotar(0, 180, [0, 0, 0]);
     else { const [x, y, z] = v.map(k => k / s), k = 1 - c; m = [c + x * x * k, y * x * k + z * s, z * x * k - y * s, 0, x * y * k - z * s, c + y * y * k, z * y * k + x * s, 0, x * z * k + y * s, y * z * k - x * s, c + z * z * k, 0, 0, 0, 0, 1]; }
     activa = D.piezas.length > 1 ? sel.num : -1; aplicar(m || rotar(0, 0, [0, 0, 0]), true); activa = -1; V.encuadrar(G.caja(visibles()));
   },
-  pintar(x) { const p = D.piezas[sel.num], k = +x, t = Array.from(p.pintura || Array(p.t.length / 3).fill('')); for (const i of sel.tris) t[i] = k === p.color ? '' : G.codigo(k + 1); cambiar(D.piezas.map((q, i) => i === sel.num ? { ...p, pintura: t.some(Boolean) ? t : null } : q)); avisar('Cara pintada con el filamento ' + (k + 1) + '.'); },
+  modoP(x) { o.pinta.modo = x; soltar(); panel(); }, tinta(x) { o.pinta.tinta = +x; verFranja(); panel(); },
+  franja() { const q = o.pinta, p = D.piezas[q.num]; conPieza(q.num, G.conPintura(p, G.pintarZona(p, franja(q.desde, q.hasta), tinta(p), .35))); },
+  despintar() { cambiar(D.piezas.map(p => p.pintura ? { ...p, pintura: null } : p)); avisar('Quité la pintura. Si no era eso, tocá deshacer.'); },
   activa(x) { activa = +x; soltar(); pintar(); panel(); },
   igual() { o.igual = !o.igual; panel(); }, pulgadas() { o.tam = o.base.tam.map(x => x * 25.4); A.escalar(); },
   escalar() { if (o.tam.some(x => !(x > .01))) return avisar('Cada medida tiene que ser mayor que cero.'); aplicar(escala()); V.encuadrar(G.caja(visibles())); },
@@ -224,11 +262,13 @@ const A = {
   duplicar() { const p = D.piezas[Math.max(0, activa)], c = G.caja([p]); cambiar([...D.piezas, { ...G.mover(p, [c.tam[0] + 8, 0, 0]), nombre: nombre(Math.max(0, activa)) + ' (copia)' }]); V.encuadrar(G.caja(visibles())); },
   borrar() { cambiar(D.piezas.filter((_, i) => i !== activa)); },
   separar() { const i = Math.max(0, activa), p = D.piezas[i]; if (cerrada(p)) trabajar('Separando…', () => { const l = G.separar(p); if (l.length < 2) return avisar('Esta pieza es un solo cuerpo: no hay partes sueltas.'); if (l.length > 60) return avisar('Son ' + l.length + ' cuerpos sueltos: demasiados para separarlos.'); cambiar([...D.piezas.slice(0, i), ...l.map((q, k) => ({ ...q, nombre: nombre(i) + ' ' + (k + 1) })), ...D.piezas.slice(i + 1)]); avisar('Quedaron ' + l.length + ' piezas.'); }); },
-  unir() { if (D.piezas.every(cerrada)) trabajar('Uniendo…', () => { const [a, ...b] = D.piezas.map(p => D.piezas.every(q => q.color === D.piezas[0].color) ? p : { ...p, pintura: Array.from(p.pintura || Array(p.t.length / 3).fill(''), c => c || G.codigo(p.color + 1)) }); activa = -1; cambiar([G.combinar(a, b, 'suma')]); avisar('Ahora es una sola pieza.'); }); },
+  unir() { if (D.piezas.every(cerrada)) trabajar('Uniendo…', () => { const [a, ...b] = D.piezas.map(p => D.piezas.every(q => q.color === D.piezas[0].color) ? p : { ...p, pintura: Array.from(p.pintura || Array(p.t.length / 3).fill(''), c => cambiarBase(c, p.color + 1)) }); activa = -1; cambiar([G.combinar(a, b, 'suma')]); avisar('Ahora es una sola pieza.'); }); },
   colores() { hoja(`<h2>Colores de los filamentos</h2><p class="nota">Poné los que tenés cargados en el AMS lite. En Bambu Studio después elegís qué rollo va con cada uno.</p>${D.filamentos.map((c, i) => `<label class="marca"><input type="color" id="i-c${i}" value="${c}" style="width:56px;height:40px;border:0;padding:0;background:none">Filamento ${i + 1}</label>`).join('')}<button class="lleno">Guardar colores</button>`, () => cambiar(D.piezas, { filamentos: D.filamentos.map((_, i) => $('#i-c' + i).value) })); },
 };
 function poner(k, x) { // un número cambió, desde el teclado, los botones o la flecha
   if (!Number.isFinite(x)) return; const c = o.base;
+  const q = o.pinta; if (k === 'pincel') { q.pincel = Math.min(60, Math.max(.8, x)); const h = V.alCentro(); if (h) V.verPincel(h, q.pincel / 2, D.filamentos[q.tinta], 900); return; }
+  if (k === 'desde') { q.desde = Math.max(0, x); q.hasta = Math.max(q.hasta, q.desde + .2); return verFranja(); } if (k === 'hasta') { q.hasta = Math.max(.2, x); q.desde = Math.min(q.desde, q.hasta - .2); return verFranja(); }
   if (k === 'd') { o.d = Math.max(-500, Math.min(500, x)); verCara(); } else if (k === 'margen') { o.margen = x; verCara(); }
   else if (/^t\d$/.test(k)) { const i = +k[1]; x = Math.max(.1, x); o.tam ||= c.tam.slice(); if (o.igual) { const r = x / c.tam[i]; o.tam = c.tam.map(v => v * r); } else o.tam[i] = x; V.previa(escala(), elegidas()); }
   else if (k === 'pct') { o.tam = c.tam.map(v => v * x / 100); V.previa(escala(), elegidas()); }
@@ -236,7 +276,7 @@ function poner(k, x) { // un número cambió, desde el teclado, los botones o la
   else if (/^m\d$/.test(k)) { o.mov[+k[1]] = x; V.previa([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...o.mov, 1], elegidas()); }
   else if (k === 'corte') o.corte = x; else if (['dx', 'dy', 'vuelta'].includes(k)) { o[k] = x; verForma(); } else { o.f[k] = Math.max(.2, x); verForma(); }
 }
-const valor = k => k === 'd' || k === 'margen' || k === 'giro' || k === 'dx' || k === 'dy' || k === 'vuelta' ? o[k] : /^t/.test(k) ? (o.tam || o.base.tam)[+k[1]] : /^m\d/.test(k) ? o.mov[+k[1]] : k === 'corte' ? o.corte : o.f[k];
+const valor = k => k in o.pinta ? o.pinta[k] : k === 'd' || k === 'margen' || k === 'giro' || k === 'dx' || k === 'dy' || k === 'vuelta' ? o[k] : /^t/.test(k) ? (o.tam || o.base.tam)[+k[1]] : /^m\d/.test(k) ? o.mov[+k[1]] : k === 'corte' ? o.corte : o.f[k];
 
 /* ---------- eventos ---------- */
 document.addEventListener('click', e => {
@@ -264,7 +304,7 @@ function cifras(menos) { // actualiza los demás campos sin perder el que se est
 // Salir de un campo tocando «Aplicar» dispara primero este evento: si el panel se rearmara ahí, el toque se perdería
 let abajo = false; const panelLuego = () => { clearTimeout(tPanel); tPanel = setTimeout(() => abajo ? panelLuego() : panel(), 350); };
 addEventListener('pointerdown', () => abajo = true, true); for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => abajo = false, true);
-$('#panel').addEventListener('change', e => { if (e.target.id === 'i-pasante') { o.pasante = e.target.checked; verForma(); } if (e.target.dataset.n || e.target.id === 'i-pasante' || e.target.dataset.r) panelLuego(); });
+$('#panel').addEventListener('change', e => { if (e.target.id === 'i-pasante') { o.pasante = e.target.checked; verForma(); } if (e.target.id === 'i-cuida') o.pinta.cuida = e.target.checked; if (e.target.dataset.n || e.target.id === 'i-pasante' || e.target.dataset.r) panelLuego(); });
 $('#panel').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
 $('#panel').addEventListener('focusin', e => { if (e.target.dataset.n) e.target.select(); });
 $('#deshacer').onclick = () => volver(atras, adelante); $('#rehacer').onclick = () => volver(adelante, atras);
@@ -272,10 +312,11 @@ document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.ke
 let d0 = 0, tirando = false;
 V.gestos({
   toque(h) {
-    if (util === 'cara') tocarCara(h); else if (util === 'forma') ubicar(h);
+    if (util === 'cara') tocarCara(h); else if (util === 'pintar') tocarPintura(h); else if (util === 'forma') ubicar(h);
     else if (h && D.piezas.length > 1 && ['piezas', 'tamano', 'ubicar', 'cortar'].includes(util)) A.activa(h.num === activa ? -1 : h.num);
   },
   flecha(x) { if (!tirando) { tirando = true; d0 = o.d; } const d = Math.round((d0 + x) * 5) / 5; if (d !== o.d) { poner('d', d); panel(); } }, // de a 0,2 mm: una capa
+  pincel: () => util === 'pintar' && o.pinta.modo === 'pincel' && D.piezas.length > 0, trazo: pincelar,
   puedeForma: () => util === 'forma' && o.lugar && G.suma(G.suma(o.lugar.p, G.ejes(o.lugar.n).u, o.dx), G.ejes(o.lugar.n).w, o.dy), forma: ubicar,
 });
 addEventListener('pointerup', () => tirando = false, true); addEventListener('pointercancel', () => tirando = false, true);
@@ -318,7 +359,7 @@ $('#exportar').onclick = () => {
     const n = ($('#i-nombre').value.trim() || 'pieza').replace(/[\\/:*?"<>|\x00-\x1f]/g, '-'), juntas = $('#i-juntas')?.checked ?? true;
     trabajar('Armando el archivo…', async () => { const datos = tipo === '3mf' ? escribir3MF(l, D.filamentos, { titulo: n, juntas }) : escribirSTL(alCentro(l)); await entregar(n + '.' + tipo, datos, b.value === 'compartir'); });
   });
-  const det = () => { $('#detalle').textContent = tipo === '3mf' ? 'Guarda las medidas en mm, las piezas y los colores. El perfil de impresión lo elegís al laminar.' : pint ? 'El STL guarda solo la forma: los colores se pierden.' : 'Guarda solo la forma, con las medidas en mm.'; if ($('#lj')) $('#lj').hidden = tipo === 'stl'; }; det();
+  const det = () => { $('#detalle').textContent = tipo === '3mf' ? (pint ? 'Lleva la pintura. El filamento 1 de acá va a ser el 1 de tu lista en Bambu Studio.' : 'Guarda las medidas en mm, las piezas y los colores. El perfil de impresión lo elegís al laminar.') : pint ? 'El STL guarda solo la forma: los colores se pierden.' : 'Guarda solo la forma, con las medidas en mm.'; if ($('#lj')) $('#lj').hidden = tipo === 'stl'; }; det();
   $('#tipos').onclick = e => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); tipo = b.value; $$('#tipos button').forEach(x => x.setAttribute('aria-pressed', x === b)); det(); };
 };
 const alCentro = l => { const c = G.caja(l); return l.map(p => G.mover(p, [-c.centro[0], -c.centro[1], -c.min[2]])); };
@@ -356,4 +397,4 @@ function deEjemplo() { // soporte en L con refuerzo y agujeros
   else { D = { ...D, nombre: 'Soporte', piezas: [deEjemplo()] }; refrescar(); avisar('Es una pieza de ejemplo. Abrí la tuya con la carpeta de arriba.', 6000); }
   V.encuadrar(G.caja(D.piezas), [-.62, -1, .72]); window.listo = true;
 })();
-window.prueba = { G, V, o, get D() { return D; }, get sel() { return sel; }, recibir, escribir3MF, escribirSTL, tocarCara };
+window.prueba = { C, pincelar, G, V, o, get D() { return D; }, get sel() { return sel; }, recibir, escribir3MF, escribirSTL, tocarCara };

@@ -8,12 +8,13 @@ Editor de archivos **STL** y **3MF** para el celular. Funciona sin internet y lo
 
 - Abre STL (binario y de texto) y 3MF, también proyectos de Bambu Studio con varias placas, partes y pintura.
 - **Cara:** se toca una cara para extruirla o hundirla, con margen opcional. En una superficie curva el espesor cambia parejo: sirve para agrandar o achicar un agujero.
+- **Pintar:** pincel con el dedo, cara completa, franja por altura o la pieza entera, con los 4 filamentos del AMS lite. El pincel parte los triángulos como Bambu Studio, así que la pintura llega igual al laminar.
 - **Tamaño:** escala por medida o porcentaje, y pasa de pulgadas a milímetros.
 - **Ubicar:** gira, mueve, espeja y apoya la pieza sobre la cara elegida.
 - **Formas:** suma o resta agujeros, texto, ojales, cilindros, cubos, esferas, conos y tuercas.
 - **Cortar:** divide la pieza y apoya las dos partes en la cama.
-- **Piezas:** un filamento por pieza, y pintura por cara para el AMS.
-- Exporta 3MF (medidas en mm, piezas y colores) y STL. La cama que se muestra es la de una Bambu Lab A1, de 256 × 256 mm.
+- **Piezas:** duplicar, separar, unir y elegir el filamento de cada una.
+- Exporta 3MF (medidas en mm, piezas, filamentos y pintura) y STL. La cama que se muestra es la de una Bambu Lab A1, de 256 × 256 mm.
 
 El 3MF se lamina en Bambu Studio, donde se elige el perfil de impresión.
 
@@ -22,6 +23,7 @@ El 3MF se lamina en Bambu Studio, donde se elige el perfil de impresión.
 | Archivo | Qué resuelve |
 | --- | --- |
 | `app/malla.js` | Geometría: elegir caras, extruir, combinar, cortar y reparar mallas |
+| `app/pintura.js` | Pintura fina: árbol de triángulos y formato `paint_color` |
 | `app/formatos.js` | Leer y escribir STL y 3MF |
 | `app/escena.js` | Vista 3D y gestos con los dedos |
 | `app/principal.js` | Herramientas, deshacer, abrir y exportar |
@@ -32,6 +34,6 @@ GitHub Actions corre las pruebas, firma el APK y lo publica.
 
 ## Librerías
 
-[three.js](https://github.com/mrdoob/three.js) (MIT), [Manifold](https://github.com/elalish/manifold) (Apache 2.0), [fflate](https://github.com/101arrowz/fflate) (MIT) y [opentype.js](https://github.com/opentypejs/opentype.js) (MIT). Tipografías Instrument Sans, Baloo 2 y Pacifico (SIL OFL). Las licencias están en `licencias/`.
+[three.js](https://github.com/mrdoob/three.js) (MIT), [Manifold](https://github.com/elalish/manifold) (Apache 2.0), [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) (MIT), [fflate](https://github.com/101arrowz/fflate) (MIT) y [opentype.js](https://github.com/opentypejs/opentype.js) (MIT). Tipografías Instrument Sans, Baloo 2 y Pacifico (SIL OFL). Las licencias están en `licencias/`.
 
 Bambu Lab y Bambu Studio son marcas de sus dueños. Este proyecto es independiente.

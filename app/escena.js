@@ -1,7 +1,9 @@
 // La vista 3D: cama, piezas, cámara y lo que se toca con el dedo. Se redibuja solo cuando algo cambia, para cuidar la batería.
 import * as T from '../lib/three.module.min.js';
 import { OrbitControls } from '../lib/OrbitControls.js';
-import { normalTri, unidad, vecinos, despintar } from './malla.js';
+import { MeshBVH } from '../lib/three-mesh-bvh.js';
+import { normalTri, unidad, vecinos } from './malla.js';
+import { arbol, hojas } from './pintura.js';
 
 export const CAMA = 256; // Bambu Lab A1, en mm
 const $ = s => document.querySelector(s), sonda = document.createElement('i'); sonda.hidden = true; document.body.append(sonda);
@@ -46,30 +48,39 @@ export const grupo = new T.Group(); esc.add(grupo);
 let mallas = [];
 const LIM = Math.cos(30 * Math.PI / 180);
 
-function geometria(p, colores) {
+function geometria(p) {
   const { v, t } = p, n = t.length / 3, N = new Float32Array(3 * n), nv = v.length / 3;
   for (let i = 0; i < n; i++) N.set(unidad(normalTri(p, i)), 3 * i);
   const ini = new Uint32Array(nv + 1); for (const a of t) ini[a + 1]++; for (let i = 0; i < nv; i++) ini[i + 1] += ini[i];
   const lista = new Uint32Array(3 * n), pos = ini.slice(); for (let i = 0; i < 3 * n; i++) lista[pos[t[i]]++] = (i / 3) | 0;
-  const esquina = (i, k) => { // suaviza lo redondeado y deja firmes los cantos
-    const a = t[3 * i + k], x = N[3 * i], y = N[3 * i + 1], z = N[3 * i + 2]; let sx = 0, sy = 0, sz = 0;
+  const P = new Float32Array(9 * n), Q = new Float32Array(9 * n);
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { // suaviza lo redondeado y deja firmes los cantos
+    const a = t[3 * i + k], x = N[3 * i], y = N[3 * i + 1], z = N[3 * i + 2], o = 9 * i + 3 * k; let sx = 0, sy = 0, sz = 0;
     for (let q = ini[a]; q < ini[a + 1]; q++) { const j = 3 * lista[q]; if (N[j] * x + N[j + 1] * y + N[j + 2] * z > LIM) { sx += N[j]; sy += N[j + 1]; sz += N[j + 2]; } }
-    const l = Math.hypot(sx, sy, sz) || 1; return [sx / l, sy / l, sz / l];
-  };
-  const g = new T.BufferGeometry();
-  if (!p.pintura) {
-    const P = new Float32Array(9 * n), Q = new Float32Array(9 * n);
-    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const a = 3 * t[3 * i + k], o = 9 * i + 3 * k; P[o] = v[a]; P[o + 1] = v[a + 1]; P[o + 2] = v[a + 2]; Q.set(esquina(i, k), o); }
-    g.setAttribute('position', new T.BufferAttribute(P, 3)); g.setAttribute('normal', new T.BufferAttribute(Q, 3)); return g;
+    const l = Math.hypot(sx, sy, sz) || 1; Q[o] = sx / l; Q[o + 1] = sy / l; Q[o + 2] = sz / l; P[o] = v[3 * a]; P[o + 1] = v[3 * a + 1]; P[o + 2] = v[3 * a + 2];
   }
-  const P = [], Q = [], C = [], tri = [], cols = [p.color, ...colores.keys()].map(k => new T.Color(colores[k] || '#cccccc'));
-  for (let i = 0; i < n; i++) {
-    const V = [0, 1, 2].map(k => { const a = 3 * t[3 * i + k]; return [v[a], v[a + 1], v[a + 2]]; }), c = p.pintura[i];
-    if (!c || c.length <= 2) { const s = !c ? 0 : c.length === 1 ? parseInt(c, 16) >> 2 : parseInt(c[0], 16) + 3, o = cols[s] || cols[0]; for (let k = 0; k < 3; k++) { P.push(...V[k]); Q.push(...esquina(i, k)); C.push(o.r, o.g, o.b); } tri.push(i); }
-    else despintar(c, ...V, (a, b, d, s) => { const o = cols[s] || cols[0]; P.push(...a, ...b, ...d); for (let k = 0; k < 3; k++) { Q.push(N[3 * i], N[3 * i + 1], N[3 * i + 2]); C.push(o.r, o.g, o.b); } tri.push(i); });
-  }
-  g.setAttribute('position', new T.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(Q, 3)); g.setAttribute('color', new T.Float32BufferAttribute(C, 3)); g.tri = tri; return g;
+  return new T.BufferGeometry().setAttribute('position', new T.BufferAttribute(P, 3)).setAttribute('normal', new T.BufferAttribute(Q, 3));
 }
+/* ---------- color de cada triángulo ---------- */
+// Los triángulos de un solo color se pintan en la malla. Los que partió el pincel van en otra, apoyada encima
+const paleta = (p, colores) => [p.color, ...colores.keys()].map(k => { const c = new T.Color(colores[k] || '#cccccc'); return [c.r, c.g, c.b].map(x => Math.round(x * 65535)); });
+function pedazos(m, arboles, colores) { // arboles: pares [triángulo, nodo]
+  const pal = paleta(m.pieza, colores), P = [], Q = [], C = [], gp = m.geometry.attributes.position.array, gn = m.geometry.attributes.normal.array;
+  for (const [i, n] of arboles) hojas(n, [0, 1, 2].map(k => { const o = 9 * i + 3 * k; return [gp[o], gp[o + 1], gp[o + 2], gn[o], gn[o + 1], gn[o + 2]]; }), (a, b, c, k) => { const o = pal[k] || pal[0]; for (const x of [a, b, c]) { P.push(x[0], x[1], x[2]); Q.push(x[3], x[4], x[5]); C.push(o[0], o[1], o[2]); } });
+  return new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(P, 3)).setAttribute('normal', new T.Float32BufferAttribute(Q, 3)).setAttribute('color', new T.BufferAttribute(new Uint16Array(C), 3, true));
+}
+const encima = capa => new T.Mesh(new T.BufferGeometry(), new T.MeshStandardMaterial({ roughness: .62, metalness: 0, vertexColors: true, polygonOffset: true, polygonOffsetFactor: capa, polygonOffsetUnits: capa }));
+function pintarMalla(m, colores) {
+  const p = m.pieza, n = p.t.length / 3; m.material.color.set(p.pintura ? '#fff' : colores[p.color] || '#ccc');
+  if (m.material.vertexColors !== !!p.pintura) { m.material.vertexColors = !!p.pintura; m.material.needsUpdate = true; }
+  if (m.fina) { m.remove(m.fina); m.fina.geometry.dispose(); m.fina.material.dispose(); m.fina = null; } if (!p.pintura) return m.geometry.deleteAttribute('color');
+  const pal = paleta(p, colores), viejo = m.geometry.attributes.color, C = viejo ? viejo.array : new Uint16Array(9 * n), finos = [];
+  for (let i = 0; i < n; i++) { const c = p.pintura[i]; let k = 0; if (c.length > 2) finos.push([i, arbol(c)]); else if (c) k = c.length === 1 ? parseInt(c, 16) >> 2 : parseInt(c[0], 16) + 3; const o = pal[k] || pal[0]; for (let q = 0; q < 9; q++) C[9 * i + q] = o[q % 3]; }
+  if (viejo) viejo.needsUpdate = true; else m.geometry.setAttribute('color', new T.BufferAttribute(C, 3, true));
+  if (finos.length) { m.fina = encima(2); m.fina.geometry = pedazos(m, finos, colores); m.add(m.fina); }
+}
+const trazo = encima(1); trazo.visible = false; esc.add(trazo);
+export function verTrazo(num, arboles, colores) { trazo.geometry.dispose(); trazo.visible = !!arboles?.size; if (trazo.visible) trazo.geometry = pedazos(mallas[num], arboles, colores); dibujar(); }
 function cantos(p) {
   const { v, t } = p, ve = vecinos(p), l = []; if (t.length > 1.5e6) return null;
   const N = i => unidad(normalTri(p, i));
@@ -82,22 +93,22 @@ function cantos(p) {
 }
 const lineas = m => { if (!m.canto) return; const c = m.material.vertexColors ? new T.Color('#999') : m.material.color, oscuro = c.r * .3 + c.g * .59 + c.b * .11 < .12; m.canto.material.color.set(oscuro ? '#8b929b' : '#1d2126'); m.canto.material.opacity = oscuro ? .55 : .5; };
 
-const hechas = new WeakMap(); // no rehace lo que no cambió
+const suelta = m => { m.geometry.dispose(); m.canto?.geometry.dispose(); m.fina?.geometry.dispose(); m.material.dispose(); };
 export function mostrar(piezas, colores, activa = -1) {
-  const firma = p => p.color + colores.join() + (p.pintura ? 'p' : '');
-  for (const m of mallas) { grupo.remove(m); if (!piezas.includes(m.pieza)) { m.geometry.dispose(); m.canto?.geometry.dispose(); m.material.dispose(); hechas.delete(m.pieza); } }
+  const viejas = new Map(mallas.map(m => [m.pieza.v, m])); // si la forma es la misma, solo se vuelve a pintar
   mallas = piezas.map((p, i) => {
-    let m = hechas.get(p);
-    if (!m || m.firma !== firma(p)) {
-      m = new T.Mesh(geometria(p, colores), new T.MeshStandardMaterial({ roughness: .62, metalness: 0, color: p.pintura ? '#fff' : colores[p.color] || '#ccc', vertexColors: !!p.pintura, side: p.cerrada ? T.FrontSide : T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-      m.castShadow = m.receiveShadow = true; m.pieza = p; m.firma = firma(p);
-      const c = cantos(p); if (c) { m.canto = new T.LineSegments(c, new T.LineBasicMaterial({ transparent: true })); m.add(m.canto); lineas(m); }
-      hechas.set(p, m);
+    let m = viejas.get(p.v); if (m && m.pieza.t !== p.t) m = null; const firma = p.color + colores.join();
+    if (m) viejas.delete(p.v);
+    else {
+      m = new T.Mesh(geometria(p), new T.MeshStandardMaterial({ roughness: .62, metalness: 0, side: p.cerrada ? T.FrontSide : T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 }));
+      m.castShadow = true; m.matrixAutoUpdate = false; const c = cantos(p); if (c) { m.canto = new T.LineSegments(c, new T.LineBasicMaterial({ transparent: true })); m.add(m.canto); } grupo.add(m);
     }
+    const cambia = m.pieza?.pintura !== p.pintura || m.firma !== firma || !m.pieza; m.pieza = p; m.firma = firma; if (cambia) pintarMalla(m, colores);
     m.num = i; m.visible = p.visible !== false; m.material.emissive.set(i === activa ? css('--acento') : '#000'); m.material.emissiveIntensity = .07; lineas(m); if (i === activa && m.canto) { m.canto.material.color.set(css('--acento')); m.canto.material.opacity = 1; }
-    m.matrixAutoUpdate = false; m.matrix.identity(); grupo.add(m); return m;
+    m.matrix.identity(); m.matrixWorldNeedsUpdate = true; return m;
   });
-  sombra();
+  for (const m of viejas.values()) { grupo.remove(m); suelta(m); }
+  trazo.visible = false; sombra();
 }
 // Vista previa de girar, mover o escalar, sin tocar la pieza
 export function previa(m, cuales) { for (const x of mallas) { if (!cuales || cuales.includes(x.num)) x.matrix.fromArray(m); else x.matrix.identity(); x.matrixWorldNeedsUpdate = true; } sombra(); }
@@ -148,13 +159,26 @@ alDibujar(() => {
   const cx = f ? x + (x - a) / l * (w / 2 + 6) : a, cy = f ? y + (y - b) / l * 22 : b - 46, lim = (v, m) => Math.min(m, Math.max(8, v)); etiqueta.style.transform = `translate(${lim(cx - w / 2, caja.clientWidth - w - 8)}px,${lim(cy - 16, caja.clientHeight - 40)}px)`;
 });
 
+// Círculo que muestra el tamaño del pincel sobre la pieza
+const anillo = new T.LineLoop(new T.BufferGeometry().setFromPoints(Array.from({ length: 64 }, (_, i) => new T.Vector3(Math.cos(i * Math.PI / 32), Math.sin(i * Math.PI / 32), 0))), new T.LineBasicMaterial({ depthTest: false, transparent: true })); anillo.visible = false; anillo.renderOrder = 7; esc.add(anillo);
+let tAnillo; export function verPincel(h, radio, color, ms) {
+  clearTimeout(tAnillo); anillo.visible = !!h; if (h) { anillo.position.set(...h.p); anillo.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), new T.Vector3(...h.n)); anillo.scale.setScalar(radio); anillo.material.color.set(color); if (ms) tAnillo = setTimeout(() => verPincel(), ms); } dibujar();
+}
+
 /* ---------- tocar ---------- */
 const rayo = new T.Raycaster();
 const apuntar = e => { const b = lienzo.getBoundingClientRect(); rayo.setFromCamera(new T.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), cam); };
 export function tocada(e) {
   apuntar(e); const h = rayo.intersectObjects(mallas.filter(m => m.visible), false)[0]; if (!h) return null;
-  return { num: h.object.num, tri: h.object.geometry.tri?.[h.faceIndex] ?? h.faceIndex, p: h.point.toArray() };
+  return { num: h.object.num, tri: h.faceIndex, p: h.point.toArray() };
 }
+// Para el pincel, que pregunta muchas veces por segundo: un índice (BVH) evita revisar todos los triángulos
+function bajoDedo(e) {
+  apuntar(e); let r = null;
+  for (const m of mallas) if (m.visible) { m.arbol ||= new MeshBVH(m.geometry, { indirect: true }); const h = m.arbol.raycastFirst(rayo.ray, m.material.side); if (h && (!r || h.distance < r.d)) r = { num: m.num, tri: h.faceIndex, p: h.point.toArray(), d: h.distance }; }
+  if (r) r.n = unidad(normalTri(mallas[r.num].pieza, r.tri)); return r;
+}
+export const alCentro = () => { const b = lienzo.getBoundingClientRect(); return bajoDedo({ clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 }); };
 // eventos: { toque(donde), flecha(delta, fin), puedeForma(), forma(donde, fin) }
 export function gestos(ev) {
   let ini = null, modo = '', s0 = 0, dedos = 0;
@@ -163,9 +187,12 @@ export function gestos(ev) {
     return den < .06 ? -e.clientY * porPixel(o) : (b * w.dot(d) - w.dot(n)) / den;
   };
   const cerca = (e, p, max) => { const b = lienzo.getBoundingClientRect(), [x, y] = pantalla(p); return Math.hypot(e.clientX - b.left - x, e.clientY - b.top - y) < max; };
-  let guardada = null;
+  let guardada = null, pasos = [];
   caja.addEventListener('pointerdown', e => {
-    if (e.target !== lienzo) return; dedos++; if (dedos > 1) { ini = null; return; }
+    if (e.target !== lienzo) return; dedos++; const pinta = ev.pincel(); ctl.touches.TWO = pinta ? T.TOUCH.DOLLY_ROTATE : T.TOUCH.DOLLY_PAN;
+    if (dedos > 1) { ini = null; if (modo === 'pincel') { modo = ''; pasos = []; ev.trazo('anula'); } return; } // el segundo dedo mueve la vista
+    const h = pinta && e.button === 0 && bajoDedo(e); ctl.touches.ONE = h ? -1 : T.TOUCH.ROTATE; ctl.mouseButtons.LEFT = h ? -1 : T.MOUSE.ROTATE;
+    if (h) { modo = 'pincel'; ini = null; ev.trazo('empieza', h); return; }
     ini = [e.clientX, e.clientY, performance.now()]; modo = '';
     if (datosF) { const k = porPixel(datosF.o) * 21; if (cerca(e, datosF.o.clone().addScaledVector(datosF.n, k * 2.7), 38)) { modo = 'flecha'; guardada = { ...datosF }; s0 = largo(e); } }
     const f = !modo && ev.puedeForma(); if (f && cerca(e, new T.Vector3(...f), 34)) modo = 'forma';
@@ -173,12 +200,14 @@ export function gestos(ev) {
   }, true);
   let cola = null;
   caja.addEventListener('pointermove', e => {
+    if (modo === 'pincel') { if (!pasos.length) requestAnimationFrame(() => { const l = pasos; pasos = []; for (const x of l) { const h = bajoDedo(x); if (modo === 'pincel') ev.trazo('sigue', h); } if (modo === 'pincel') ev.trazo('muestra'); }); const l = e.getCoalescedEvents?.() || []; pasos.push(...(l.length ? l.filter((_, i) => i % 2 === 0 || i === l.length - 1) : [e])); return; }
     if (!modo) return; e.stopPropagation();
     if (modo === 'flecha') { const d = datosF; datosF = guardada; const s = largo(e); datosF = d; ev.flecha(s - s0); }
     else { if (!cola) requestAnimationFrame(() => { const x = cola; cola = null; const h = x && tocada(x); if (h) ev.forma(h); }); cola = e; }
   }, true);
   const fin = e => {
     if (e.target !== lienzo && !modo) return; dedos = Math.max(0, dedos - 1);
+    if (modo === 'pincel') { for (const x of pasos) ev.trazo('sigue', bajoDedo(x)); pasos = []; modo = ''; ev.trazo('termina'); return; }
     if (modo) { e.stopPropagation(); modo = ''; ini = null; return; }
     if (e.type === 'pointerup' && ini && Math.hypot(e.clientX - ini[0], e.clientY - ini[1]) < 9 && performance.now() - ini[2] < 450) ev.toque(tocada(e));
     ini = null;
@@ -195,4 +224,6 @@ export function encuadrar(c, dir) {
   sol.target.position.copy(o); sol.position.copy(o).add(new T.Vector3(-140, -200, 330)); sombra();
 }
 export const tirador = () => { const b = lienzo.getBoundingClientRect(), [x, y] = pantalla(datosF.o.clone().addScaledVector(datosF.n, porPixel(datosF.o) * 21 * 2.7)); return [b.left + x, b.top + y]; };
+export const enPantalla = p => { const b = lienzo.getBoundingClientRect(), [x, y] = pantalla(new T.Vector3(...p)); return [b.left + x, b.top + y]; };
+export const dondeCamara = () => cam.position.toArray().map(x => Math.round(x * 100)).join();
 export const foto = () => { r.render(esc, cam); return lienzo.toDataURL('image/png'); };
