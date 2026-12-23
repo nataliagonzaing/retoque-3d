@@ -62,7 +62,7 @@ def recorridos(ruta):  # (altura, filamento, x, y, largo) con el centro de la ca
         if l.startswith("; FEATURE:"):
             tipo = l[10:].strip()
             dentro = not re.search("tower|Custom|Brim|Skirt|Support", l)
-        m = re.match(r"T(\d)\s*$", l)
+        m = re.match(r"\s*T(\d)\s*(;|$)", l)
         if m:
             t = int(m.group(1))
         if not re.match(r"G[0123] ", l):
