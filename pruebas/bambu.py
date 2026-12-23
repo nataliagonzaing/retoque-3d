@@ -50,6 +50,54 @@ def mirar(ruta):
     return r
 
 
+def laminado(desde):  # el G-code que Bambu Studio deja en la carpeta temporal
+    r = [os.path.join(d, f) for d, _, l in os.walk("/tmp") for f in l if f.endswith(".gcode") and "squashfs" not in d]
+    r = [f for f in r if os.stat(f).st_mtime > desde and os.stat(f).st_size > 20000]
+    return max(r, key=lambda f: os.stat(f).st_mtime) if r else None
+
+
+def recorridos(ruta):  # (altura, filamento, x, y, largo) con el centro de la cama en 0,0
+    t, x, y, z, r, dentro = 0, 0, 0, 0, [], False
+    for l in open(ruta, errors="replace"):
+        if l.startswith("; FEATURE:"):
+            dentro = not re.search("tower|Custom|Brim|Skirt|Support", l)
+        m = re.match(r"T(\d)\s*$", l)
+        if m:
+            t = int(m.group(1))
+        if not re.match(r"G[0123] ", l):
+            continue
+        v = {q[0]: float(q[1:]) for q in l.split(";")[0].split()[1:] if re.fullmatch(r"[XYZEIJ]-?[\d.]+", q)}
+        nx, ny, z = v.get("X", x), v.get("Y", y), v.get("Z", z)
+        if v.get("E", 0) > 0 and dentro and (nx, ny) != (x, y):
+            r.append((round(z, 2), t + 1, (x + nx) / 2 - 128, (y + ny) / 2 - 128, ((nx - x) ** 2 + (ny - y) ** 2) ** .5))
+        x, y = nx, ny
+    return r
+
+
+def cuenta(l):
+    c = collections.Counter()
+    for q in l:
+        c[q[1]] += q[4]
+    s = sum(c.values()) or 1
+    return {f"filamento {k}": f"{100 * v / s:.0f} %" for k, v in c.most_common()}
+
+
+def comparar(nombre, r):
+    alto = max(q[0] for q in r)
+    if nombre == "soporte":
+        borde = lambda q: abs(q[2]) > 31.4 or q[3] < -21.4 or q[3] > 21.4
+        aro = lambda q: 12.3 < (q[2] ** 2 + (q[3] + 4) ** 2) ** .5 < 13.1
+        return {"arriba de todo (amarillo, 4)": cuenta([q for q in r if q[0] > alto - .05]), "aro (negro, 2)": cuenta([q for q in r if 6.5 < q[0] < 11.9 and aro(q)]),
+                "contorno (rojo, 3)": cuenta([q for q in r if q[0] < 39 and borde(q)]), "círculo del pincel (blanco, 1)": cuenta([q for q in r if q[0] == 6.0 and ((q[2] - 20) ** 2 + (q[3] - 8) ** 2) ** .5 < 4]),
+                "alrededor del círculo (rojo, 3)": cuenta([q for q in r if q[0] == 6.0 and 5.8 < ((q[2] - 20) ** 2 + (q[3] - 8) ** 2) ** .5 < 8 and q[2] < 29])}
+    if nombre in ("nuevo", "viejo"):
+        d = lambda q: ((q[2] - 2) ** 2 + (q[3] - 1) ** 2) ** .5
+        borde = lambda q: max(abs(q[2]), abs(q[3])) > 9.5
+        return {"círculo del pincel (2)": cuenta([q for q in r if q[0] == alto and d(q) < 3.2]), "afuera del círculo (1)": cuenta([q for q in r if q[0] == alto and d(q) > 5 and not borde(q)]),
+                "franja 3 a 5 mm (3)": cuenta([q for q in r if 3.3 < q[0] < 4.9 and borde(q)]), "contorno fuera de la franja (1)": cuenta([q for q in r if (q[0] < 2.7 or q[0] > 5.5) and borde(q)])}
+    return cuenta(r)
+
+
 for a in archivos:
     preparar()
     copia = "/tmp/" + os.path.basename(a)
@@ -90,20 +138,27 @@ for a in archivos:
                 break
     if principal and p.poll() is None:
         print("   pantalla:", leer(os.path.basename(a))[:700])
+        inicio = time.time() - 1
         corre("xdotool", "windowactivate", "--sync", principal[0])
-        corre("xdotool", "key", "--clearmodifiers", "ctrl+s")
-        for _ in range(20):
-            time.sleep(1)
-            if os.stat(copia).st_mtime_ns != antes:
+        corre("xdotool", "key", "--clearmodifiers", "ctrl+r")
+        g = None
+        for _ in range(45):
+            time.sleep(2)
+            g = laminado(inicio)
+            if g:
+                time.sleep(4)
                 break
-        time.sleep(2)
-        print("   tras guardar:", leer("guardar")[:300])
-        print("DESPUÉS", "guardado" if os.stat(copia).st_mtime_ns != antes else "SIN GUARDAR", json.dumps(mirar(copia), ensure_ascii=False))
-        print("   ventanas al final:", [x[1:] for x in ventanas()])
+        if not g:
+            print("   NO LAMINÓ:", leer("laminar")[:700])
+        else:
+            texto = open(g, errors="replace").read()
+            print("LAMINADO", {k: (re.search(rf"^; {k} = (.*)$", texto, re.M) or [0, "?"])[1][:110] for k in ("printer_settings_id", "print_settings_id", "filament_settings_id", "filament_colour", "curr_bed_type", "layer_height", "nozzle_temperature", "textured_plate_temp", "outer_wall_speed", "sparse_infill_density", "enable_prime_tower", "flush_volumes_matrix", "different_settings_to_system")})
+            print("   primera cama", re.findall(r"^M1[49]0 S\d+", texto, re.M)[:3], "tiempo", re.findall(r"total estimated time: ([^\n]*)", texto)[:1], "cambios", len(re.findall(r"^T[0-3]\s*$", texto, re.M)))
+            for k, v in comparar(os.path.basename(a)[:-4], recorridos(g)).items() if isinstance(comparar(os.path.basename(a)[:-4], recorridos(g)), dict) else []:
+                print("   >>", k, v)
     p.kill()
     corre("pkill", "-f", "bambu-studio")
     log = "".join(open(f, errors="replace").read() for f in sorted(glob.glob(CASA + "/log/*.log*")))
     for l in [l for l in log.splitlines() if re.search(r"load_external_preset|preset exists|num_filaments|invalid config|Invalid|update_extruder_count|external preset|load project config|is_bbs_3mf|exception", l, re.I)][:14]:
         print("   log:", l[-230:])
-    shutil.copy(copia, "guardados/" + os.path.basename(a))
     time.sleep(2)
