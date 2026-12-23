@@ -9,7 +9,7 @@ corre = lambda *a, **k: subprocess.run(a, capture_output=True, text=True, **k)
 def preparar():
     shutil.rmtree(CASA, ignore_errors=True)
     os.makedirs(CASA)
-    json.dump({"app": {"severity_level": "debug", "log_severity_level": "debug", "language": "en_US", "region": "North America", "user_mode": "advanced", "check_stable_update_only": "true", "sync_user_preset": "false", "show_splash_screen": "false", "show_daily_tips": "false", "show_hints": "false", "single_instance": "false", "no_warn_when_modified_gcodes": "true"},
+    json.dump({"app": {"severity_level": "debug", "log_severity_level": "debug", "language": "en_US", "region": "North America", "user_mode": "advanced", "check_stable_update_only": "true", "sync_user_preset": "false", "show_splash_screen": "false", "show_daily_tips": "false", "show_hints": "false", "single_instance": "false", "no_warn_when_modified_gcodes": "true", "tls_cert_store_accepted": "yes", "tls_accepted_cert_store_location": "/etc/ssl/certs/ca-certificates.crt"},
                "firstguide": {"finish": "1", "privacyuse": "false"},
                "models": [{"vendor": "BBL", "model": "Bambu Lab A1", "nozzle_diameter": "\"0.4\""}],
                "filaments": ["Bambu PLA Basic @BBL A1", "Generic PLA @BBL A1"],
@@ -58,7 +58,7 @@ for a in archivos:
     print(f"\n######## {os.path.basename(a)}\nANTES  ", json.dumps(mirar(copia), ensure_ascii=False)[:260])
     p = subprocess.Popen([APP, copia], stdout=open("/tmp/salida.txt", "w"), stderr=subprocess.STDOUT)
     vistas, principal, estable = [], None, 0
-    tocados = 0
+    tocados, textos = 0, []
     for s in range(90):
         time.sleep(2)
         if p.poll() is not None:
@@ -72,9 +72,12 @@ for a in archivos:
         tam = lambda x: [int(q) for q in x[2].split("x")]
         principal = next((x for x in v if tam(x)[0] > 900 and tam(x)[1] > 600), None)
         chicas = [x for x in v if x is not principal and tam(x)[0] > 250 and tam(x)[1] > 80 and x[1]]
-        if chicas and s % 4 == 3 and tocados < 12:
+        if chicas and s % 4 == 3 and tocados < 7:
             tocados += 1
-            print("   cartel:", chicas[-1][1:], "->", leer("cartel")[:500], flush=True)
+            t = leer("cartel")[:420]
+            if t not in textos:
+                textos.append(t)
+                print("   cartel:", chicas[-1][1:], "->", t, flush=True)
             corre("xdotool", "windowactivate", "--sync", chicas[-1][0])
             corre("xdotool", "key", "Return")
             estable = 0
