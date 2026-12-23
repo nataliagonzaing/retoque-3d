@@ -79,12 +79,17 @@ def clic_laminar():  # el botón es la franja verde de arriba a la derecha
     corre("import", "-window", "root", "capturas/boton.png")
     im = Image.open("capturas/boton.png").convert("RGB")
     w, h = im.size
-    v = [(x, y) for y in range(20, 110) for x in range(w // 2, w) if im.getpixel((x, y))[1] > 140 and im.getpixel((x, y))[0] < 60 and im.getpixel((x, y))[2] < 120]
-    if not v:
-        return print("   no encuentro el botón verde")
-    xs, ys = sorted(q[0] for q in v), sorted(q[1] for q in v)
-    x, y = xs[len(xs) * 2 // 3], ys[len(ys) // 2]
-    print("   laminar: clic en", x, y, "de", len(v), "puntos verdes", xs[0], xs[-1])
+    px = im.load()
+    verde = lambda q: q[1] > 130 and q[0] < 90 and q[2] < 130 and q[1] - q[0] > 70
+    filas = {y: [x for x in range(w // 2, w) if verde(px[x, y])] for y in range(0, h // 2)}
+    filas = {y: l for y, l in filas.items() if len(l) > 50}
+    if not filas:
+        tonos = collections.Counter(px[x, y] for y in range(0, h // 2, 2) for x in range(w // 2, w, 2) if px[x, y][1] > px[x, y][0] + 40)
+        return print("   no encuentro el botón verde; tonos:", tonos.most_common(5), im.size)
+    y = min(filas) + 8
+    l = filas.get(y) or filas[min(filas)]
+    x = (l[0] + l[-1]) // 2
+    print("   laminar: clic en", x, y, "botón de", l[0], "a", l[-1])
     corre("xdotool", "mousemove", str(x), str(y), "click", "1")
 
 

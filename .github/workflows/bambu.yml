@@ -10,17 +10,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { version: v02.05.03.62, linux: '22.04' }
-          - { version: v02.07.01.62, linux: '22.04' }
-          - { version: v02.08.04.61, linux: '24.04' }
-          - { version: v02.09.02.62, linux: '24.04' }
+          - { version: v02.05.03.62, linux: '22.04', archivo: '*ubuntu-22.04*' }
+          - { version: v02.07.01.62, linux: '22.04', archivo: '*ubuntu22.04*' }
+          - { version: v02.09.02.62, linux: '24.04', archivo: '*ubu24*' }
     steps:
       - uses: actions/checkout@v4
       - name: Bajar Bambu Studio
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh release view ${{ matrix.version }} --repo bambulab/BambuStudio --json assets --jq '.assets[].name' || gh release list --repo bambulab/BambuStudio --limit 12
-          gh release download ${{ matrix.version }} --repo bambulab/BambuStudio --pattern '*buntu*${{ matrix.linux }}*AppImage' --output /tmp/b.AppImage
+          gh release download ${{ matrix.version }} --repo bambulab/BambuStudio --pattern '${{ matrix.archivo }}' --output /tmp/b.AppImage
           chmod +x /tmp/b.AppImage && mkdir /tmp/b && cd /tmp/b && /tmp/b.AppImage --appimage-extract > /dev/null; ls squashfs-root squashfs-root/bin | head -30
       - if: matrix.version == 'v02.05.03.62'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.0-37 > /dev/null
