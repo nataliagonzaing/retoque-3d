@@ -1,0 +1,29 @@
+name: Probar con Bambu Studio
+on:
+  push:
+    branches: [prueba-bambu]
+jobs:
+  abrir:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [v02.07.01.62, v02.05.03.62]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bajar Bambu Studio
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view ${{ matrix.version }} --repo bambulab/BambuStudio --json assets --jq '.assets[].name' || gh release list --repo bambulab/BambuStudio --limit 40
+          gh release download ${{ matrix.version }} --repo bambulab/BambuStudio --pattern '*buntu*22*AppImage' --dir /tmp/b || gh release download ${{ matrix.version }} --repo bambulab/BambuStudio --pattern '*buntu*AppImage' --dir /tmp/b
+          ls -la /tmp/b; cd /tmp/b && chmod +x *.AppImage && ./*.AppImage --appimage-extract > /dev/null && ls squashfs-root squashfs-root/bin | head -30
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xdotool openbox imagemagick libwebkit2gtk-4.0-37 libgl1-mesa-dri libglu1-mesa libosmesa6 libgstreamer-plugins-base1.0-0 libgtk-3-0 > /dev/null
+      - name: Abrir, guardar y comparar
+        env: { LIBGL_ALWAYS_SOFTWARE: '1', LC_ALL: C.UTF-8 }
+        run: |
+          mkdir -p capturas guardados
+          ldd /tmp/b/squashfs-root/bin/bambu-studio | grep "not found" || true
+          xvfb-run -a -s "-screen 0 1600x1000x24 +extension GLX" bash -c 'openbox & sleep 1; python3 pruebas/bambu.py /tmp/b/squashfs-root/AppRun muestras/viejo.3mf muestras/nuevo.3mf muestras/piezas.3mf'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'bambu-${{ matrix.version }}', path: guardados }
