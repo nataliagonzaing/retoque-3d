@@ -1,0 +1,378 @@
+// Geometría: todo lo que cambia la forma de una pieza pasa por acá.
+// Una pieza es { nombre, v: Float32Array (x,y,z en mm), t: Uint32Array (3 vértices por triángulo),
+//                pintura: array de códigos de color por triángulo o null, color: número de filamento (0,1,2…) }
+let M; // motor Manifold
+
+export async function iniciar(fabrica, wasmBinary) {
+  M = await fabrica({ wasmBinary });
+  M.setup();
+  M.setMinCircularAngle(4); M.setMinCircularEdgeLength(0.35);
+}
+
+/* ---------- vectores ---------- */
+export const resta = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+export const suma = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+export const cruz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+export const punto = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const unidad = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const vert = (v, i) => [v[3 * i], v[3 * i + 1], v[3 * i + 2]];
+
+/* ---------- limpieza de lo que entra ---------- */
+
+// Junta los vértices repetidos (un STL repite cada punto en todos los triángulos que lo tocan)
+export function soldar(v, t, tol = 1e-5) {
+  const n = v.length / 3, tam = 1 << Math.ceil(Math.log2(Math.max(16, n * 2)));
+  const tabla = new Int32Array(tam).fill(-1), idx = new Uint32Array(n), nv = new Float32Array(v.length);
+  const q = new Int32Array(v.length), k = 1 / tol;
+  for (let i = 0; i < v.length; i++) q[i] = Math.round(v[i] * k);
+  let c = 0;
+  const qn = new Int32Array(v.length);
+  for (let i = 0; i < n; i++) {
+    const a = q[3 * i], b = q[3 * i + 1], d = q[3 * i + 2];
+    let h = (Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(d, 83492791)); h = (h ^ (h >>> 15)) & (tam - 1);
+    for (; ;) {
+      const j = tabla[h];
+      if (j < 0) {
+        tabla[h] = c; idx[i] = c;
+        qn[3 * c] = a; qn[3 * c + 1] = b; qn[3 * c + 2] = d;
+        nv[3 * c] = v[3 * i]; nv[3 * c + 1] = v[3 * i + 1]; nv[3 * c + 2] = v[3 * i + 2]; c++; break;
+      }
+      if (qn[3 * j] === a && qn[3 * j + 1] === b && qn[3 * j + 2] === d) { idx[i] = j; break; }
+      h = (h + 1) & (tam - 1);
+    }
+  }
+  const nt = new Uint32Array(t.length), orig = new Uint32Array(t.length / 3); let m = 0;
+  for (let i = 0; i < t.length; i += 3) {
+    const a = idx[t[i]], b = idx[t[i + 1]], d = idx[t[i + 2]];
+    if (a === b || b === d || a === d) continue; // triángulo aplastado
+    nt[3 * m] = a; nt[3 * m + 1] = b; nt[3 * m + 2] = d; orig[m++] = i / 3;
+  }
+  return { v: nv.slice(0, 3 * c), t: nt.slice(0, 3 * m), orig: orig.slice(0, m) };
+}
+
+// vecino[3*i+k] = triángulo que comparte el lado k del triángulo i (-1 si el lado quedó abierto, -2 si lo comparten más de dos)
+const guardadas = new WeakMap();
+export function vecinos(p) {
+  let r = guardadas.get(p.t); if (r) return r;
+  const { t } = p, n = t.length, tam = 1 << Math.ceil(Math.log2(Math.max(16, n * 2)));
+  const tabla = new Int32Array(tam).fill(-1), sig = new Int32Array(n).fill(-1); r = new Int32Array(n).fill(-1);
+  const hash = (a, b) => { let h = Math.imul(a, 73856093) ^ Math.imul(b, 19349663); return (h ^ (h >>> 15)) & (tam - 1); };
+  const fin = i => t[i % 3 === 2 ? i - 2 : i + 1];
+  for (let i = 0; i < n; i++) { const h = hash(t[i], fin(i)); sig[i] = tabla[h]; tabla[h] = i; }
+  let abiertos = 0, multiples = 0;
+  for (let i = 0; i < n; i++) {
+    const a = t[i], b = fin(i); let hallado = -1, iguales = 0;
+    for (let j = tabla[hash(b, a)]; j >= 0; j = sig[j]) if (t[j] === b && fin(j) === a) { hallado = j; iguales++; }
+    r[i] = hallado < 0 ? -1 : iguales > 1 ? -2 : (hallado / 3) | 0;
+    if (hallado < 0) abiertos++; else if (iguales > 1) multiples++;
+  }
+  r.abiertos = abiertos; r.multiples = multiples;
+  guardadas.set(p.t, r);
+  return r;
+}
+
+// Da vuelta los triángulos mal orientados y tapa los agujeros
+function reparar(p) {
+  let { v, t } = p; const n = t.length / 3; t = t.slice();
+  // 1) misma orientación en cada parte: se recorre por los lados, sin importar el sentido
+  const lados = new Map(), clave = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
+  for (let i = 0; i < 3 * n; i++) {
+    const k = clave(t[i], t[i % 3 === 2 ? i - 2 : i + 1]), l = lados.get(k); l ? l.push(i) : lados.set(k, [i]);
+  }
+  const visto = new Uint8Array(n);
+  for (let s = 0; s < n; s++) {
+    if (visto[s]) continue; const parte = [s]; visto[s] = 1; const giro = new Map([[s, false]]);
+    for (let q = 0; q < parte.length; q++) {
+      const i = parte[q];
+      for (let k = 0; k < 3; k++) {
+        const e = 3 * i + k, a = t[e], b = t[3 * i + (k + 1) % 3], l = lados.get(clave(a, b));
+        if (l.length !== 2) continue;
+        const o = l[0] === e ? l[1] : l[0], j = (o / 3) | 0; if (visto[j]) continue;
+        visto[j] = 1; parte.push(j); giro.set(j, (t[o] === a) !== giro.get(i));
+      }
+    }
+    let vol = 0; // 2) y que mire hacia afuera
+    for (const i of parte) { const [a, b, c] = [0, 1, 2].map(k => vert(v, t[3 * i + k])); vol += punto(a, cruz(b, c)) * (giro.get(i) ? -1 : 1); }
+    for (const i of parte) if (giro.get(i) !== vol < 0) { const x = t[3 * i + 1]; t[3 * i + 1] = t[3 * i + 2]; t[3 * i + 2] = x; }
+  }
+  // 3) tapar los contornos abiertos con un abanico desde el centro
+  const ve = vecinos({ t }), sale = new Map();
+  for (let i = 0; i < t.length; i++) if (ve[i] === -1) { const b = t[i % 3 === 2 ? i - 2 : i + 1]; const l = sale.get(b); l ? l.push(t[i]) : sale.set(b, [t[i]]); }
+  const nv = [], nt = []; let huecos = 0, base = v.length / 3;
+  for (const [ini] of sale) while (sale.get(ini)?.length) {
+    const lazo = [ini]; let x = sale.get(ini).pop();
+    while (x !== ini && x !== undefined && lazo.length < 1e6) { lazo.push(x); x = sale.get(x)?.pop(); }
+    if (x === undefined || lazo.length < 3) continue; huecos++;
+    if (lazo.length === 3) { nt.push(...lazo); continue; }
+    const c = [0, 0, 0]; for (const i of lazo) for (let k = 0; k < 3; k++) c[k] += v[3 * i + k] / lazo.length;
+    nv.push(...c); lazo.forEach((a, i) => nt.push(a, lazo[(i + 1) % lazo.length], base)); base++;
+  }
+  const V = new Float32Array(v.length + nv.length), T = new Uint32Array(t.length + nt.length);
+  V.set(v); V.set(nv, v.length); T.set(t); T.set(nt, t.length);
+  return { v: V, t: T, huecos };
+}
+
+function malla(p, id, desde = 0) {
+  const o = { numProp: 3, vertProperties: p.v, triVerts: p.t };
+  if (id !== undefined) {
+    o.runIndex = new Uint32Array([0, p.t.length]); o.runOriginalID = new Uint32Array([id]);
+    o.faceID = Uint32Array.from({ length: p.t.length / 3 }, (_, i) => i + desde);
+  }
+  return new M.Mesh(o);
+}
+
+// Deja la pieza lista para editar. Devuelve { …pieza, cerrada, arreglo }
+export function preparar(p) {
+  const pasar = (s, pint) => ({ ...p, v: s.v, t: s.t, pintura: pint });
+  let s = soldar(p.v, p.t), pint = p.pintura && Array.from(s.orig, i => p.pintura[i]);
+  let r = pasar(s, pint), arreglo = '';
+  const sirve = q => { let m; try { m = M.Manifold.ofMesh(malla(q)); return m.status() === 'NoError' && !m.isEmpty(); } catch { return false; } finally { m?.delete(); } };
+  if (sirve(r)) return volteada(r) ? { ...invertir(r), cerrada: true, arreglo: 'Las caras miraban hacia adentro: las di vuelta.' } : { ...r, cerrada: true, arreglo };
+  for (const tol of [1e-3, 1e-2]) { // puntos que casi coinciden
+    const s2 = soldar(p.v, p.t, tol), r2 = pasar(s2, p.pintura && Array.from(s2.orig, i => p.pintura[i]));
+    if (sirve(r2)) return { ...(volteada(r2) ? invertir(r2) : r2), cerrada: true, arreglo: 'Cerré uniones que no coincidían exactamente.' };
+  }
+  const s3 = soldar(p.v, p.t, 1e-3), f = reparar(s3);
+  const r3 = pasar(f, p.pintura && [...Array.from(s3.orig, i => p.pintura[i]), ...Array(f.t.length / 3 - s3.t.length / 3).fill('')]);
+  if (sirve(r3)) return { ...r3, cerrada: true, arreglo: f.huecos ? `Tapé ${f.huecos} ${f.huecos > 1 ? 'huecos' : 'hueco'} de la malla.` : 'Ordené las caras de la malla.' };
+  return { ...r, cerrada: false, arreglo };
+}
+const volteada = p => volumen(p) < 0;
+const invertir = p => { const t = p.t.slice(); for (let i = 0; i < t.length; i += 3) { t[i + 1] = p.t[i + 2]; t[i + 2] = p.t[i + 1]; } return { ...p, t, pintura: null }; };
+
+/* ---------- medidas ---------- */
+export function volumen({ v, t }) {
+  let s = 0;
+  for (let i = 0; i < t.length; i += 3) {
+    const a = 3 * t[i], b = 3 * t[i + 1], c = 3 * t[i + 2];
+    s += v[a] * (v[b + 1] * v[c + 2] - v[b + 2] * v[c + 1]) + v[a + 1] * (v[b + 2] * v[c] - v[b] * v[c + 2]) + v[a + 2] * (v[b] * v[c + 1] - v[b + 1] * v[c]);
+  }
+  return s / 6;
+}
+export function caja(ps) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (const { v } of ps) for (let i = 0; i < v.length; i++) { const k = i % 3; if (v[i] < min[k]) min[k] = v[i]; if (v[i] > max[k]) max[k] = v[i]; }
+  return { min, max, tam: resta(max, min), centro: [0, 1, 2].map(k => (min[k] + max[k]) / 2) };
+}
+export function normalTri({ v, t }, i) {
+  const a = vert(v, t[3 * i]); return cruz(resta(vert(v, t[3 * i + 1]), a), resta(vert(v, t[3 * i + 2]), a));
+}
+
+/* ---------- mover, girar, escalar: matriz de 16 números, por columnas ---------- */
+export function transformar(p, m) {
+  const v = new Float32Array(p.v.length);
+  for (let i = 0; i < v.length; i += 3) {
+    const x = p.v[i], y = p.v[i + 1], z = p.v[i + 2];
+    for (let k = 0; k < 3; k++) v[i + k] = m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k];
+  }
+  const det = punto([m[0], m[1], m[2]], cruz([m[4], m[5], m[6]], [m[8], m[9], m[10]]));
+  if (det > 0) return { ...p, v };
+  const r = invertir({ ...p, v });
+  if (p.pintura) r.pintura = p.pintura.map(c => c.length > 2 ? '' : c); // el espejo no conserva la pintura fina
+  return r;
+}
+export const mover = (p, d) => transformar(p, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...d, 1]);
+
+/* ---------- elegir una cara ---------- */
+
+// Desde un triángulo avanza a los vecinos que siguen la misma superficie.
+// plana: compara contra la cara tocada. curva: compara cada triángulo con el de al lado.
+export function region(p, inicio, curva = false, grados = curva ? 28 : 1.2) {
+  const ve = vecinos(p), lim = Math.cos(grados * Math.PI / 180), n0 = unidad(normalTri(p, inicio));
+  const p0 = vert(p.v, p.t[3 * inicio]), visto = new Set([inicio]), cola = [[inicio, n0]];
+  for (let q = 0; q < cola.length; q++) {
+    const [i, n] = cola[q];
+    for (let k = 0; k < 3; k++) {
+      const j = ve[3 * i + k]; if (j < 0 || visto.has(j)) continue;
+      const m = normalTri(p, j), l = Math.hypot(...m), u = l > 1e-7 ? unidad(m) : n;
+      if (punto(u, n) < lim) continue;
+      if (!curva && [0, 1, 2].some(c => Math.abs(punto(resta(vert(p.v, p.t[3 * j + c]), p0), n0)) > .05)) continue;
+      visto.add(j); cola.push([j, curva ? u : n0]);
+    }
+  }
+  return visto;
+}
+
+// Elige sola: si lo tocado es una tirita de una superficie redondeada, toma la superficie entera; si no, la cara plana
+export function caraDe(p, i, soloPlana) {
+  const r = region(p, i); if (soloPlana || r.size > 60) return r;
+  const ve = vecinos(p), area = s => { let a = 0; for (const j of s) a += Math.hypot(...normalTri(p, j)) / 2; return a; }, n = unidad(normalTri(p, i)), al = new Set();
+  let suma = 0, c = 0;
+  for (const j of r) for (let k = 0; k < 3; k++) {
+    const v = ve[3 * j + k]; if (v < 0 || r.has(v) || al.has(v) || punto(unidad(normalTri(p, v)), n) < .88) continue;
+    const s = region(p, v); s.forEach(x => al.add(x)); suma += area(s); c++;
+  }
+  return c && area(r) < 4 * suma / c ? region(p, i, true) : r;
+}
+
+// Separa la selección en zonas continuas (un canto a 90° las divide); de cada una calcula centro, dirección, área y si es plana
+export function zonas(p, sel) {
+  const ve = vecinos(p), falta = new Set(sel), r = [];
+  for (const s of sel) {
+    if (!falta.has(s)) continue; falta.delete(s); const tris = [s];
+    for (let q = 0; q < tris.length; q++) for (let k = 0; k < 3; k++) { const j = ve[3 * tris[q] + k]; if (falta.has(j) && punto(unidad(normalTri(p, j)), unidad(normalTri(p, tris[q]))) > .85) { falta.delete(j); tris.push(j); } }
+    let n = [0, 0, 0], c = [0, 0, 0], area = 0;
+    for (const i of tris) {
+      const m = normalTri(p, i), a = Math.hypot(...m) / 2; n = suma(n, m); area += a;
+      for (let k = 0; k < 3; k++) c = suma(c, vert(p.v, p.t[3 * i + k]), a / 3);
+    }
+    if (Math.hypot(...n) < 1e-6 * area) n = normalTri(p, s);
+    n = unidad(n); c = area ? c.map(x => x / area) : vert(p.v, p.t[3 * s]);
+    let desvio = 0; for (const i of tris) for (let k = 0; k < 3; k++) desvio = Math.max(desvio, Math.abs(punto(resta(vert(p.v, p.t[3 * i + k]), c), n)));
+    r.push({ tris, n, c, area, plana: desvio < .06 });
+  }
+  return r;
+}
+
+export function ejes(n) { // u: horizontal; w: hacia arriba, mirando la cara de frente
+  const w0 = Math.abs(n[2]) > .9 ? [0, 1, 0] : [0, 0, 1], u = unidad(cruz(w0, n));
+  return { u, w: unidad(cruz(n, u)) };
+}
+const contornos = (p, tris) => { // lados del borde de una zona, encadenados
+  const ve = vecinos(p), dentro = new Set(tris), sig = new Map();
+  for (const i of tris) for (let k = 0; k < 3; k++) if (!dentro.has(ve[3 * i + k])) { const a = p.t[3 * i + k], l = sig.get(a), b = p.t[3 * i + (k + 1) % 3]; l ? l.push(b) : sig.set(a, [b]); }
+  const r = [];
+  for (const [ini, l] of sig) while (l.length) { const lazo = [ini]; let x = l.pop(); while (x !== ini && x !== undefined) { lazo.push(x); x = sig.get(x)?.pop(); } r.push(lazo); }
+  return r;
+};
+
+// Cuerpo que aparece al empujar una zona una distancia d (negativa = hacia adentro).
+// Lo plano avanza derecho; lo curvo se engrosa parejo, cada punto en su propia dirección
+export function prisma(p, z, d, margen = 0) {
+  if (margen && z.plana) {
+    const { u, w } = ejes(z.n), dos = contornos(p, z.tris).map(l => l.map(i => { const q = resta(vert(p.v, i), z.c); return [punto(q, u), punto(q, w)]; }));
+    const a = new M.CrossSection(dos, 'Positive'), b = a.offset(margen, 'Miter', 4), alto = Math.abs(d), hundir = d > 0 ? .01 : 0, sobre = d < 0 ? .01 : 0;
+    a.delete(); if (b.isEmpty()) { b.delete(); return null; }
+    const e = b.extrude(alto + hundir + sobre), o = suma(z.c, z.n, d > 0 ? -hundir : -alto), f = e.transform([...u, 0, ...w, 0, ...z.n, 0, ...o, 1]);
+    b.delete(); e.delete(); const r = sacar(f); f.delete(); r.pintura = null; return r;
+  }
+  // cada esquina se copia por separado, así dos zonas que se tocan en un punto no quedan pegadas
+  const ve = vecinos(p), num = new Map(z.tris.map((i, k) => [i, k])), n = z.tris.length, jefe = Int32Array.from({ length: 3 * n }, (_, i) => i);
+  const raiz = i => { while (jefe[i] !== i) i = jefe[i] = jefe[jefe[i]]; return i; };
+  const borde = [];
+  z.tris.forEach((i, k) => {
+    for (let e = 0; e < 3; e++) {
+      const j = num.get(ve[3 * i + e]); if (j === undefined) { borde.push([k, e]); continue; }
+      const a = p.t[3 * i + e], b = p.t[3 * i + (e + 1) % 3];
+      for (let f = 0; f < 3; f++) { const x = p.t[3 * z.tris[j] + f]; if (x === a) jefe[raiz(3 * j + f)] = raiz(3 * k + e); else if (x === b) jefe[raiz(3 * j + f)] = raiz(3 * k + (e + 1) % 3); }
+    }
+  });
+  const id = new Map(), v = []; const de = c => { const r = raiz(c); let i = id.get(r); if (i === undefined) { i = id.size; id.set(r, i); v.push(...vert(p.v, p.t[3 * z.tris[(c / 3) | 0] + c % 3])); } return i; };
+  const base = [], T = [], pint = p.pintura && [], src = i => p.pintura[z.tris[i]];
+  for (let k = 0; k < n; k++) base.push([de(3 * k), de(3 * k + 1), de(3 * k + 2)]);
+  const N = id.size, V = new Float32Array(6 * N); V.set(v);
+  let dir = null;
+  if (!z.plana) { // dirección de cada punto: promedio de sus triángulos, corregido para que el espesor sea el pedido
+    dir = new Float64Array(3 * N); const ns = z.tris.map(i => unidad(normalTri(p, i))), peso = new Float64Array(N);
+    base.forEach((e, k) => e.forEach((i, c) => { // pesa según el ángulo de la esquina, para que no influya cómo está triangulado
+      const q = [0, 1, 2].map(x => v.slice(3 * e[(c + x) % 3], 3 * e[(c + x) % 3] + 3)), a = Math.acos(Math.max(-1, Math.min(1, punto(unidad(resta(q[1], q[0])), unidad(resta(q[2], q[0])))))) || 0;
+      for (let x = 0; x < 3; x++) dir[3 * i + x] += ns[k][x] * a; peso[i] += a;
+    }));
+    for (let i = 0; i < N; i++) { const s = [...dir.subarray(3 * i, 3 * i + 3)], l = Math.hypot(...s) || 1, u = s.map(x => x / l), cos = Math.max(.5, l / (peso[i] || 1)); for (let x = 0; x < 3; x++) dir[3 * i + x] = u[x] / cos ** .5; }
+  }
+  for (let i = 0; i < N; i++) for (let k = 0; k < 3; k++) V[3 * (N + i) + k] = v[3 * i + k] + (dir ? dir[3 * i + k] : z.n[k]) * d;
+  if (dir) base.forEach(([a, b, c], k) => { const q = [a, b, c].map(i => vert(V, i + N)), m = cruz(resta(q[1], q[0]), resta(q[2], q[0])); if (punto(m, normalTri(p, z.tris[k])) < 0) throw Error('curva'); });
+  const pone = (a, b, c, k) => { d > 0 ? T.push(a, b, c) : T.push(a, c, b); pint?.push(src(k).length > 2 ? '' : src(k)); };
+  base.forEach(([a, b, c], k) => { pone(a + N, b + N, c + N, k); pone(a, c, b, k); });
+  for (const [k, e] of borde) { const a = base[k][e], b = base[k][(e + 1) % 3]; pone(a, b, b + N, k); pone(a, b + N, a + N, k); }
+  return { v: V, t: new Uint32Array(T), pintura: pint };
+}
+
+/* ---------- sumar, restar, cortar ---------- */
+const sacar = m => { const g = m.getMesh(); return { v: g.vertProperties.slice(), t: g.triVerts.slice(), pintura: null }; };
+const cuerpo = (p, id, desde) => { const m = M.Manifold.ofMesh(malla(p, id, desde)); if (m.status() !== 'NoError') { const s = m.status(); m.delete(); throw Error(s); } return m; };
+
+// Combina a con otras piezas. op: 'suma' | 'resta' | 'comun'. La pintura de cada triángulo se conserva
+export function combinar(a, otras, op) {
+  const pinta = a.pintura || otras.some(o => o.pintura), id = pinta ? M.Manifold.reserveIDs(1) : undefined;
+  const todas = [a, ...otras]; let desde = 0; const mapa = [];
+  const ms = todas.map(p => { const m = cuerpo(p, id, pinta ? desde : 0); if (pinta) { mapa.push([desde, p]); desde += p.t.length / 3; } return m; });
+  let r = op === 'suma' ? M.Manifold.union(ms) : op === 'resta' ? M.Manifold.difference(ms) : M.Manifold.intersection(ms);
+  ms.forEach(m => m.delete());
+  try {
+    if (r.isEmpty()) throw Error('vacia');
+    if (!pinta) { const o = r.asOriginal(), l = o.simplify(); r.delete(); o.delete(); r = l; } // une las caras que quedaron al ras
+    const g = r.getMesh(), q = { ...a, v: g.vertProperties.slice(), t: g.triVerts.slice(), pintura: null, cerrada: true };
+    if (pinta) q.pintura = heredar(q, g.faceID, mapa);
+    return limpiar(q);
+  } finally { r.delete(); }
+}
+function heredar(q, cara, mapa) {
+  const r = Array(cara.length);
+  for (let i = 0; i < cara.length; i++) {
+    let k = mapa.length - 1; while (mapa[k][0] > cara[i]) k--;
+    const o = mapa[k][1], j = cara[i] - mapa[k][0], c = o.pintura?.[j] || '';
+    r[i] = c.length <= 2 || igual(q, i, o, j) ? c : dominante(c);
+  }
+  return r;
+}
+const igual = (a, i, b, j) => { // ¿el triángulo sigue siendo exactamente el mismo?
+  for (let k = 0; k < 3; k++) for (let c = 0; c < 3; c++) if (a.v[3 * a.t[3 * i + k] + c] !== b.v[3 * b.t[3 * j + k] + c]) return false;
+  return true;
+};
+function limpiar(p) { // redondear a 32 bits puede juntar puntos: se vuelve a soldar
+  const s = soldar(p.v, p.t, 1e-6); return s.t.length === p.t.length ? { ...p, v: s.v, t: s.t } : p;
+}
+
+export function extruir(p, sel, d, margen = 0) {
+  const zs = zonas(p, sel), cs = zs.map(z => prisma(p, z, d, margen)).filter(Boolean);
+  if (!cs.length) throw Error('margen');
+  return combinar(p, cs, d > 0 ? 'suma' : 'resta');
+}
+
+export function cortar(p, eje, pos) {
+  const n = [0, 0, 0]; n[eje] = 1; const id = p.pintura ? M.Manifold.reserveIDs(1) : undefined;
+  const m = cuerpo(p, id), par = m.splitByPlane(n, pos); m.delete();
+  return par.map(x => {
+    if (x.isEmpty()) { x.delete(); return null; }
+    const g = x.getMesh(), q = { ...p, v: g.vertProperties.slice(), t: g.triVerts.slice(), pintura: null, cerrada: true }; x.delete();
+    if (p.pintura) q.pintura = Array.from(g.faceID, (c, i) => { const s = p.pintura[c] || ''; return s.length <= 2 || igual(q, i, p, c) ? s : dominante(s); });
+    return limpiar(q);
+  });
+}
+
+export function separar(p) { // una pieza por cada cuerpo suelto
+  const id = p.pintura ? M.Manifold.reserveIDs(1) : undefined, m = cuerpo(p, id), l = m.decompose(); m.delete();
+  return l.map(x => { const g = x.getMesh(), q = { ...p, v: g.vertProperties.slice(), t: g.triVerts.slice(), pintura: p.pintura && Array.from(g.faceID, c => p.pintura[c] || '') }; x.delete(); return q; });
+}
+
+/* ---------- formas para sumar o restar ---------- */
+// Nacen apoyadas en z=0 y crecen hacia +z; «colocar» las lleva a la cara tocada
+export function forma(tipo, o) {
+  const { MF = M.Manifold, CS = M.CrossSection } = {}; let m, a, b;
+  if (tipo === 'cilindro') m = MF.cylinder(o.alto, o.ancho / 2, o.ancho / 2);
+  else if (tipo === 'cono') m = MF.cylinder(o.alto, o.ancho / 2, o.punta / 2);
+  else if (tipo === 'hexagono') m = MF.cylinder(o.alto, o.ancho / Math.sqrt(3), o.ancho / Math.sqrt(3), 6); // ancho entre caras, como una tuerca
+  else if (tipo === 'cubo') m = MF.cube([o.ancho, o.largo, o.alto], true).translate([0, 0, o.alto / 2]);
+  else if (tipo === 'esfera') m = MF.sphere(o.ancho / 2);
+  else if (tipo === 'ojal') { // anillo parado, con el agujero justo por fuera de la cara
+    const re = o.ancho / 2, ri = o.agujero / 2; a = CS.circle(re); b = CS.circle(ri);
+    m = a.subtract(b).extrude(o.grosor, 0, 0, [1, 1], true).rotate([90, 0, 0]).translate([0, 0, ri + .2]);
+  } else if (tipo === 'texto') { a = new CS(o.contornos, 'NonZero'); m = a.extrude(o.alto); }
+  const r = sacar(m); m.delete(); a?.delete(); b?.delete(); return r;
+}
+export function colocar(f, o, n, giro = 0) {
+  let { u, w } = ejes(n); const c = Math.cos(giro * Math.PI / 180), s = Math.sin(giro * Math.PI / 180);
+  [u, w] = [suma(u.map(x => x * c), w, s), suma(w.map(x => x * c), u, -s)];
+  return transformar(f, [...u, 0, ...w, 0, ...n, 0, ...o, 1]);
+}
+
+/* ---------- pintura por triángulo (el mismo código que usa Bambu Studio) ---------- */
+// Cada letra guarda 4 bits y se lee de atrás para adelante: cuántas veces se partió el triángulo y qué filamento lleva cada pedazo
+export const codigo = k => k <= 0 ? '' : k < 3 ? '048'[k] : (k - 3).toString(16).toUpperCase() + 'C';
+export function despintar(cod, a, b, c, hoja) {
+  let i = cod.length - 1; const lee = () => i >= 0 ? parseInt(cod[i--], 16) : 0, medio = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2];
+  (function paso(v, prof) {
+    const x = lee(), partes = x & 3; let e = x >> 2;
+    if (!partes || prof > 12) return hoja(v[0], v[1], v[2], e === 3 ? lee() + 3 : e);
+    v = [v[e % 3], v[(e + 1) % 3], v[(e + 2) % 3]]; let h;
+    if (partes === 1) { const m = medio(v[1], v[2]); h = [[v[0], v[1], m], [m, v[2], v[0]]]; }
+    else if (partes === 2) { const m = medio(v[0], v[1]), k = medio(v[0], v[2]); h = [[v[0], m, k], [m, v[1], k], [v[1], v[2], k]]; }
+    else { const m = medio(v[0], v[1]), k = medio(v[1], v[2]), l = medio(v[2], v[0]); h = [[v[0], m, l], [m, v[1], k], [k, v[2], l], [m, k, l]]; }
+    for (let q = h.length - 1; q >= 0; q--) paso(h[q], prof + 1);
+  })([a, b, c], 0);
+}
+function dominante(cod) { // el color que más ocupa
+  const s = {}; despintar(cod, [0, 0, 0], [1, 0, 0], [0, 1, 0], (a, b, c, k) => s[k] = (s[k] || 0) + Math.hypot(...cruz(resta(b, a), resta(c, a))));
+  return codigo(+Object.entries(s).sort((a, b) => b[1] - a[1])[0][0]);
+}

@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Retoque 3D</string>
+    <color name="icono_fondo">#E9ECEB</color>
+    <color name="papel">#FBFCFB</color>
+    <bool name="claro">true</bool>
+    <style name="Tema" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/papel</item>
+        <item name="android:statusBarColor">@color/papel</item>
+        <item name="android:navigationBarColor">@color/papel</item>
+        <item name="android:windowLightStatusBar">@bool/claro</item>
+        <item name="android:windowLightNavigationBar">@bool/claro</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

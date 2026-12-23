@@ -1,0 +1,70 @@
+// Comprueba con números que cada herramienta hace lo que dice. Uso: npm i --no-save linkedom && node pruebas/geometria.mjs
+import { DOMParser } from 'linkedom';
+import fs from 'fs';
+import os from 'os';
+import F from '../lib/manifold.js';
+import binario from '../lib/manifold-wasm.js';
+import * as G from '../app/malla.js';
+const SAL = fs.mkdtempSync(os.tmpdir() + '/retoque-');
+await G.iniciar(F, Buffer.from(binario, 'base64'));
+let mal = 0; const ok = (n, c, x = '') => { console.log(c ? 'ok ' : 'MAL', n, x); if (!c) mal++; };
+const cerca = (a, b, e = .02) => Math.abs(a - b) <= e, sano = p => { const v = G.vecinos(p); return v.abiertos === 0; };
+const P = (tipo, o) => G.preparar({ nombre: '', color: 0, pintura: null, ...G.forma(tipo, o) });
+const tri = (p, n, z) => { let r = -1, m = -1; for (let i = 0; i < p.t.length / 3; i++) { const q = G.normalTri(p, i), l = Math.hypot(...q), u = G.unidad(q); if (l > 1e-6 && G.punto(u, n) > .999 && (z === undefined || Math.abs(p.v[3 * p.t[3 * i] + 2] - z) < 1e-3) && l > m) { r = i; m = l; } } return r; };
+const cubo = P('cubo', { ancho: 20, largo: 20, alto: 10 });
+ok('cubo 20x20x10', cerca(G.volumen(cubo), 4000), G.volumen(cubo));
+const arriba = G.region(cubo, tri(cubo, [0, 0, 1])); ok('cara de arriba = 2 triángulos', arriba.size === 2);
+let e = G.extruir(cubo, arriba, 5); ok('extruir +5', cerca(G.volumen(e), 6000) && sano(e) && e.t.length / 3 === 12, G.volumen(e) + ' tri ' + e.t.length / 3);
+e = G.extruir(cubo, arriba, -4); ok('hundir cara entera -4', cerca(G.volumen(e), 2400) && sano(e), G.volumen(e) + ' tri ' + e.t.length / 3);
+e = G.extruir(cubo, arriba, 5, -3); ok('extruir +5 margen -3', cerca(G.volumen(e), 4000 + 14 * 14 * 5, .1) && sano(e), G.volumen(e));
+e = G.extruir(cubo, arriba, -4, -3); ok('hundir -4 margen -3', cerca(G.volumen(e), 4000 - 14 * 14 * 4, .1) && sano(e), G.volumen(e));
+e = G.extruir(cubo, arriba, 5, 3); ok('extruir +5 margen +3', cerca(G.volumen(e), 4000 + 26 * 26 * 5, 3) && sano(e), G.volumen(e));
+const lado = G.region(cubo, tri(cubo, [1, 0, 0])), dos = new Set([...arriba, ...lado]);
+e = G.extruir(cubo, dos, 2); ok('dos caras a la vez', cerca(G.volumen(e), 4000 + 800 + 400) && sano(e), G.volumen(e));
+const tubo = G.combinar(P('cilindro', { ancho: 30, alto: 10 }), [G.mover(G.forma('cilindro', { ancho: 10, alto: 20 }), [0, 0, -5])], 'resta');
+const anillo = G.region(tubo, tri(tubo, [0, 0, 1])); const V0 = G.volumen(tubo);
+e = G.extruir(tubo, anillo, 3); ok('cara con agujero', cerca(G.volumen(e), V0 * 1.3, .5) && sano(e), V0 + ' -> ' + G.volumen(e));
+e = G.extruir(tubo, anillo, 3, -2); ok('cara con agujero y margen', sano(e) && G.volumen(e) > V0, G.volumen(e) - V0 + ' esperado ' + Math.PI * (169 - 49) * 3);
+const pared = G.region(tubo, tri(tubo, [1, 0, 0]), true); ok('superficie curva', pared.size > 40, pared.size);
+{ // engrosar y agrandar agujeros
+  const fuera = G.caraDe(tubo, tri(tubo, [1, 0, 0])), dentro = (() => { for (let i = 0; i < tubo.t.length / 3; i++) { const q = G.unidad(G.normalTri(tubo, i)), a = 3 * tubo.t[3 * i]; if (Math.abs(q[2]) < .01 && Math.hypot(tubo.v[a], tubo.v[a + 1]) < 6) return G.caraDe(tubo, i); } })();
+  const radio = (q, max) => { let r = max ? 0 : 1e9; for (let i = 0; i < q.v.length; i += 3) { const h = Math.hypot(q.v[i], q.v[i + 1]); r = max ? Math.max(r, h) : Math.min(r, h); } return r; };
+  let q = G.extruir(tubo, fuera, 2); ok('engrosar 2 mm', cerca(radio(q, 1), 17, .01) && sano(q), radio(q, 1)); q = G.extruir(tubo, dentro, -1); ok('agrandar agujero 1 mm', cerca(radio(q), 6, .01) && sano(q), radio(q));
+  q = G.extruir(tubo, dentro, .2); ok('achicar agujero 0,2', cerca(radio(q), 4.8, .01) && sano(q), radio(q)); let err = ''; try { G.extruir(tubo, dentro, 6); } catch (e) { err = e.message; } ok('no deja pasarse', err === 'curva', err);
+  ok('cubo sigue plano', G.caraDe(cubo, tri(cubo, [0, 0, 1])).size === 2); const hex = P('hexagono', { ancho: 20, alto: 8 }); ok('tuerca: un solo lado', G.caraDe(hex, tri(hex, [0, 1, 0])).size === 2, G.caraDe(hex, tri(hex, [0, 1, 0])).size);
+}
+// girado: los números dejan de ser redondos
+const R = (a, b) => { const c = Math.cos(a), s = Math.sin(a), d = Math.cos(b), f = Math.sin(b); return [c, s, 0, 0, -s * d, c * d, f, 0, s * f, -c * f, d, 0, 3.3, 7.7, 1.1, 1]; };
+const gir = G.transformar(cubo, R(.7, .4)), nz = R(.7, .4).slice(8, 11);
+for (const d of [5, .2, -3, -.2]) { e = G.extruir(gir, G.region(gir, tri(gir, nz)), d); ok('girado ' + d, cerca(G.volumen(e), 4000 + 400 * d, .1) && sano(e), G.volumen(e) + ' tri ' + e.t.length / 3); }
+// apilar extrusiones
+e = cubo; for (let i = 0; i < 6; i++) { e = G.extruir(e, G.region(e, tri(e, [0, 0, 1])), i % 2 ? -1.4 : 3, i % 2 ? -1 : 0); } ok('seis seguidas', sano(e), G.volumen(e));
+const [a, b] = G.cortar(cubo, 2, 4); ok('cortar', cerca(G.volumen(a) + G.volumen(b), 4000) && sano(a) && sano(b), G.volumen(a) + ' ' + G.volumen(b));
+const sep = G.separar(G.combinar(cubo, [G.mover(cubo, [50, 0, 0])], 'suma')); ok('separar', sep.length === 2);
+const oj = G.colocar(G.forma('ojal', { ancho: 12, agujero: 6, grosor: 4 }), [10, 0, 5], [1, 0, 0]); e = G.combinar(cubo, [oj], 'suma'); ok('ojal', sano(e) && G.volumen(e) > 4000, JSON.stringify(G.caja([e])));
+const esp = G.transformar(cubo, [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); ok('espejo', cerca(G.volumen(esp), 4000));
+// malla rota
+const rota = { nombre: '', color: 0, pintura: null, v: cubo.v, t: cubo.t.filter((_, i) => !arriba.has((i / 3) | 0)) }; let r = G.preparar(rota); ok('tapar hueco', r.cerrada && cerca(G.volumen(r), 4000), r.arreglo);
+const mix = cubo.t.slice(); [mix[1], mix[2]] = [mix[2], mix[1]]; [mix[13], mix[14]] = [mix[14], mix[13]]; r = G.preparar({ ...rota, t: mix }); ok('caras dadas vuelta', r.cerrada && cerca(G.volumen(r), 4000), r.arreglo);
+r = G.preparar({ ...rota, t: Uint32Array.from(cubo.t, (_, i) => cubo.t[i - i % 3 + [0, 2, 1][i % 3]]) }); ok('al revés', r.cerrada && cerca(G.volumen(r), 4000), r.arreglo);
+// pintura
+const pin = { ...cubo, pintura: Array.from({ length: 12 }, (_, i) => arriba.has(i) ? '8' : '') };
+e = G.extruir(pin, arriba, 4); ok('la pintura sigue a la cara', (() => { const i = tri(e, [0, 0, 1]); return e.pintura[i] === '8' && e.pintura[tri(e, [0, 0, -1])] === ''; })(), e.pintura.join(','));
+let hojas = 0, area = 0; G.despintar('4803', [0, 0, 0], [1, 0, 0], [0, 1, 0], (a, b, c, k) => { hojas++; area += Math.hypot(...G.cruz(G.resta(b, a), G.resta(c, a))) / 2; }); ok('triángulo partido cubre todo', cerca(area, .5, 1e-9), hojas + ' hojas');
+ok('códigos', [1, 2, 3, 4].map(G.codigo).join() === '4,8,0C,1C');
+globalThis.DOMParser = DOMParser; const D = await import('../app/formatos.js');
+const base = P('cubo', { ancho: 50, largo: 30, alto: 3 }), rel = G.mover({ ...P('hexagono', { ancho: 12, alto: .8 }), color: 1 }, [0, 0, 3]);
+fs.writeFileSync(SAL + '/pintado.3mf', D.escribir3MF([{ ...pin, nombre: 'Peón & <cubo> "ñ"' }], D.COLORES)); fs.writeFileSync(SAL + '/juntas.3mf', D.escribir3MF([base, rel], D.COLORES, { titulo: 'Llavero' }));
+fs.writeFileSync(SAL + '/sueltas.3mf', D.escribir3MF([a, G.mover(b, [30, 0, -4])], D.COLORES, { juntas: false })); fs.writeFileSync(SAL + '/tubo.stl', D.escribirSTL([tubo])); fs.writeFileSync(SAL + '/tubo.3mf', D.escribir3MF([tubo], D.COLORES));
+const vu = D.leer('x.3mf', new Uint8Array(fs.readFileSync(SAL + '/juntas.3mf'))); ok('releer 3MF', vu.placas[0].piezas.length === 2 && vu.placas[0].piezas[1].color === 1 && cerca(G.volumen(vu.placas[0].piezas[0]), 4500), JSON.stringify(vu.filamentos));
+const vp = D.leer('x.3mf', new Uint8Array(fs.readFileSync(SAL + '/pintado.3mf'))); ok('releer pintura', vp.placas[0].piezas[0].pintura.join() === pin.pintura.join(), vp.placas[0].piezas[0].nombre);
+const vs = G.preparar(D.leer('x.stl', new Uint8Array(fs.readFileSync(SAL + '/tubo.stl'))).placas[0].piezas[0]); ok('releer STL', vs.cerrada && cerca(G.volumen(vs), V0, .05));
+// tamaño grande
+const M0 = Date.now(), esf = P('esfera', { ancho: 60 }); let v = [], t = []; const N = 420; for (let i = 0; i <= N; i++) for (let j = 0; j < 2 * N; j++) { const f = Math.PI * i / N, h = Math.PI * j / N, R = 30 + Math.sin(8 * h) * Math.sin(6 * f); v.push(R * Math.sin(f) * Math.cos(h), R * Math.sin(f) * Math.sin(h), R * Math.cos(f)); }
+for (let i = 0; i < N; i++) for (let j = 0; j < 2 * N; j++) { const a = i * 2 * N + j, b = i * 2 * N + (j + 1) % (2 * N), c = a + 2 * N, d = b + 2 * N; t.push(a, c, d, a, d, b); }
+const cr = (n, f) => { const t = Date.now(); const r = f(); console.log('   ' + n, Date.now() - t, 'ms'); return r; };
+const g = cr('preparar', () => G.preparar({ nombre: '', color: 0, pintura: null, v: new Float32Array(v), t: new Uint32Array(t) })); console.log('  ', g.t.length / 3, 'triángulos', g.cerrada, g.arreglo);
+cr('vecinos', () => G.vecinos(g)); const agu = cr('perforar', () => G.combinar(g, [G.mover(G.forma('cilindro', { ancho: 8, alto: 100 }), [0, 0, -50])], 'resta')); ok('grande perforada', sano(agu));
+const z3 = cr('escribir 3MF', () => D.escribir3MF([g], D.COLORES)); console.log('  ', (z3.length / 1e6).toFixed(1), 'MB'); cr('leer 3MF', () => D.leer('a.3mf', z3)); fs.writeFileSync(SAL + '/grande.3mf', z3); fs.writeFileSync(SAL + '/grande.stl', D.escribirSTL([g]));
+console.log(mal ? mal + ' FALLAS' : 'TODO BIEN');
+process.exit(mal ? 1 : 0);

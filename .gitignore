@@ -1,0 +1,5 @@
+LLAVE_*
+*.jks
+build/
+.gradle/
+node_modules/
