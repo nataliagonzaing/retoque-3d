@@ -5,10 +5,11 @@ on:
 jobs:
   abrir:
     runs-on: ubuntu-22.04
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        version: [v02.07.01.62, v02.05.03.62]
+        version: [v02.05.03.62, v02.07.01.62, v02.09.02.62]
     steps:
       - uses: actions/checkout@v4
       - name: Bajar Bambu Studio

@@ -132,6 +132,8 @@ export function leer3MF(b) {
 /* ---------- proyecto para Bambu Studio ---------- */
 // Al abrir un 3MF ajeno, Bambu Studio (hasta la 2.8) no agrega los filamentos que faltan y descarta su pintura. Por eso el archivo
 // lleva la lista de filamentos y NOMBRA los perfiles del sistema: los valores los pone Bambu Studio, acá no se inventa ninguno.
+// Esa lista solo se lee si «Application» empieza con BambuStudio-: es la marca del formato de proyecto (OrcaSlicer hace lo mismo). Quién hizo el archivo va en «Description».
+const FORMATO = 'BambuStudio-02.00.00.95';
 const A1 = { maquina: 'Bambu Lab A1 0.4 nozzle', modelo: 'Bambu Lab A1', proceso: '0.20mm Standard @BBL A1', filamento: 'Bambu PLA Basic @BBL A1', placa: 'Textured PEI Plate' };
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255), luz = c => c[0] * .3 + c[1] * .59 + c[2] * .11;
 // mm³ para limpiar la boquilla al pasar de un color a otro: aclarar pide mucho más que oscurecer
@@ -155,7 +157,8 @@ export function escribir3MF(ps, filamentos, { titulo = 'Pieza', juntas = true, c
   const o = [], usados = Math.max(filamentos.length, ...ps.map(p => p.color + 1));
   const c = caja(ps), centradas = ps.map(p => mover(p, [-c.centro[0], -c.centro[1], -c.min[2]]));
   o.push('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="es-AR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n');
-  o.push(` <metadata name="Title">${esc(titulo)}</metadata>\n <metadata name="Application">Retoque 3D</metadata>\n <resources>\n  <basematerials id="1">\n`);
+  const conColor = ps.some(p => p.color || p.pintura);
+  o.push(` <metadata name="Title">${esc(titulo)}</metadata>\n <metadata name="Application">${conColor ? FORMATO : 'Retoque 3D'}</metadata>\n <metadata name="Description">Hecho con Retoque 3D</metadata>\n <resources>\n  <basematerials id="1">\n`);
   const vistos = new Set(); // Bambu Studio junta los colores iguales: a los repetidos se les cambia un punto, que no se nota
   for (let i = 0; i < usados; i++) { let h = filamentos[i] || COLORES[0]; while (vistos.has(h)) { const x = parseInt(h.slice(5), 16); h = h.slice(0, 5) + (x > 127 ? x - 1 : x + 1).toString(16).padStart(2, '0'); } vistos.add(h); o.push(`   <base name="Filamento ${i + 1}" displaycolor="${h.toUpperCase()}FF"/>\n`); }
   o.push('  </basematerials>\n');
@@ -179,7 +182,7 @@ export function escribir3MF(ps, filamentos, { titulo = 'Pieza', juntas = true, c
   o.push(' </resources>\n <build>\n' + items.map(i => `  <item objectid="${i}" transform="${pos}"/>`).join('\n') + '\n </build>\n</model>\n');
   const nombre = (p, i) => esc(p.nombre || 'Pieza ' + (i + 1)), meta = (k, v) => `<metadata key="${k}" value="${v}"/>`, parte = (p, i) => `  <part id="${i + 2}" subtype="normal_part">${meta('name', nombre(p, i))}${meta('extruder', p.color + 1)}</part>\n`;
   // Con más de un color, este archivo le dice a Bambu Studio qué filamento lleva cada pieza (las versiones viejas no miran basematerials)
-  const ajustes = (ps.some(p => p.color || p.pintura)) && '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + (items.length < ps.length
+  const ajustes = conColor && '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + (items.length < ps.length
     ? ` <object id="${items[0]}">\n  ${meta('name', esc(titulo))}${meta('extruder', ps[0].color + 1)}\n${ps.map(parte).join('')} </object>\n`
     : ps.map((p, i) => ` <object id="${i + 2}">\n  ${meta('name', nombre(p, i))}${meta('extruder', p.color + 1)}\n${parte(p, i)} </object>\n`).join('')) + '</config>\n';
   return zipSync({

@@ -9,7 +9,7 @@ corre = lambda *a, **k: subprocess.run(a, capture_output=True, text=True, **k)
 def preparar():
     shutil.rmtree(CASA, ignore_errors=True)
     os.makedirs(CASA)
-    json.dump({"app": {"severity_level": "debug", "log_severity_level": "debug", "language": "en_US", "region": "North America", "user_mode": "advanced", "check_stable_update_only": "true", "sync_user_preset": "false", "show_splash_screen": "false", "show_daily_tips": "false", "show_hints": "false", "single_instance": "false", "no_warn_when_modified_gcodes": "true", "tls_cert_store_accepted": "yes", "tls_accepted_cert_store_location": "/etc/ssl/certs/ca-certificates.crt"},
+    json.dump({"app": {"severity_level": "debug", "language": "en_US", "region": "North America", "user_mode": "advanced", "check_stable_update_only": "true", "sync_user_preset": "false", "show_splash_screen": "false", "show_daily_tips": "false", "show_hints": "false", "single_instance": "false", "no_warn_when_modified_gcodes": "true", "tls_cert_store_accepted": "yes", "tls_accepted_cert_store_location": "/etc/ssl/certs/ca-certificates.crt"},
                "firstguide": {"finish": "1", "privacyuse": "false"},
                "models": [{"vendor": "BBL", "model": "Bambu Lab A1", "nozzle_diameter": "\"0.4\""}],
                "filaments": ["Bambu PLA Basic @BBL A1", "Generic PLA @BBL A1"],
@@ -59,7 +59,7 @@ for a in archivos:
     p = subprocess.Popen([APP, copia], stdout=open("/tmp/salida.txt", "w"), stderr=subprocess.STDOUT)
     vistas, principal, estable = [], None, 0
     tocados, textos = 0, []
-    for s in range(90):
+    for s in range(60):
         time.sleep(2)
         if p.poll() is not None:
             print("   se cerró con", p.returncode, open("/tmp/salida.txt").read()[-800:])
@@ -72,21 +72,24 @@ for a in archivos:
         tam = lambda x: [int(q) for q in x[2].split("x")]
         principal = next((x for x in v if tam(x)[0] > 900 and tam(x)[1] > 600), None)
         chicas = [x for x in v if x is not principal and tam(x)[0] > 250 and tam(x)[1] > 80 and x[1]]
-        if chicas and s % 4 == 3 and tocados < 7:
+        if chicas and s % 3 == 2 and tocados < 7:
             tocados += 1
             t = leer("cartel")[:420]
             if t not in textos:
                 textos.append(t)
                 print("   cartel:", chicas[-1][1:], "->", t, flush=True)
             corre("xdotool", "windowactivate", "--sync", chicas[-1][0])
-            corre("xdotool", "key", "Return")
+            if "Load 3mf" in chicas[-1][1]:  # el botón OK de este cartel no responde al teclado
+                corre("xdotool", "mousemove", "--window", chicas[-1][0], str(tam(chicas[-1])[0] - 78), str(tam(chicas[-1])[1] - 35), "click", "1")
+            else:
+                corre("xdotool", "key", "Return")
             estable = 0
         elif principal and not chicas:
             estable += 1
-            if estable > 14:
+            if estable > 9:
                 break
     if principal and p.poll() is None:
-        print("   pantalla:", leer(os.path.basename(a))[:1200])
+        print("   pantalla:", leer(os.path.basename(a))[:700])
         corre("xdotool", "windowactivate", "--sync", principal[0])
         corre("xdotool", "key", "--clearmodifiers", "ctrl+s")
         for _ in range(20):
@@ -100,7 +103,7 @@ for a in archivos:
     p.kill()
     corre("pkill", "-f", "bambu-studio")
     log = "".join(open(f, errors="replace").read() for f in sorted(glob.glob(CASA + "/log/*.log*")))
-    for l in [l for l in log.splitlines() if re.search(r"load_external_preset|preset exists|num_filaments|invalid config|Invalid|update_extruder_count|external preset|load project config|is_bbs_3mf|exception", l, re.I)][:24]:
+    for l in [l for l in log.splitlines() if re.search(r"load_external_preset|preset exists|num_filaments|invalid config|Invalid|update_extruder_count|external preset|load project config|is_bbs_3mf|exception", l, re.I)][:14]:
         print("   log:", l[-230:])
     shutil.copy(copia, "guardados/" + os.path.basename(a))
     time.sleep(2)
