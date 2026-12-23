@@ -129,6 +129,25 @@ export function leer3MF(b) {
   return { filamentos: lista.length ? lista : null, omitidas, deBambu, placas: [...grupos].sort((a, b) => a[0] - b[0]).map(([i, piezas]) => ({ nombre: placas[i]?.nombre || (placas.length ? 'Placa ' + (i + 1) : ''), piezas })) };
 }
 
+/* ---------- proyecto para Bambu Studio ---------- */
+// Al abrir un 3MF ajeno, Bambu Studio (hasta la 2.8) no agrega los filamentos que faltan y descarta su pintura. Por eso el archivo
+// lleva la lista de filamentos y NOMBRA los perfiles del sistema: los valores los pone Bambu Studio, acá no se inventa ninguno.
+// Esa lista solo se lee si «Application» empieza con BambuStudio-: es la marca del formato de proyecto (OrcaSlicer hace lo mismo). Quién hizo el archivo va en «Description».
+const FORMATO = 'BambuStudio-02.00.00.95';
+const A1 = { maquina: 'Bambu Lab A1 0.4 nozzle', modelo: 'Bambu Lab A1', proceso: '0.20mm Standard @BBL A1', filamento: 'Bambu PLA Basic @BBL A1', placa: 'Textured PEI Plate' };
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255), luz = c => c[0] * .3 + c[1] * .59 + c[2] * .11;
+// mm³ para limpiar la boquilla al pasar de un color a otro: aclarar pide mucho más que oscurecer
+export const purga = (de, a) => { const x = rgb(de), y = rgb(a); return Math.round(110 + 200 * Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) / Math.sqrt(3) + 480 * Math.max(0, luz(y) - luz(x)) ** .85); };
+function proyecto(colores) {
+  const n = colores.length, cada = x => Array(n).fill(x), l = colores.map(c => c.toUpperCase());
+  return JSON.stringify({
+    name: 'project_settings', from: 'project', printer_settings_id: A1.maquina, printer_model: A1.modelo, printer_variant: '0.4', nozzle_diameter: ['0.4'], print_settings_id: A1.proceso,
+    filament_settings_id: cada(A1.filamento), filament_ids: cada('GFA00'), filament_type: cada('PLA'), filament_diameter: cada('1.75'), filament_extruder_variant: cada('Direct Drive Standard'), filament_self_index: l.map((_, i) => String(i + 1)),
+    filament_colour: l, filament_multi_colour: l, filament_colour_type: cada('1'), inherits_group: Array(n + 2).fill(''), different_settings_to_system: Array(n + 2).fill(''),
+    curr_bed_type: A1.placa, flush_volumes_matrix: colores.flatMap((x, i) => colores.map((y, j) => String(i === j ? 0 : purga(x, y)))), flush_volumes_vector: Array(2 * n).fill('140'), flush_multiplier: ['1'],
+  }, null, 1);
+}
+
 /* ---------- 3MF: escribir ---------- */
 const esc = s => String(s).replace(/[&<>"\x00-\x1f]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] || ' ');
 const f = x => Math.round(x * 1e5) / 1e5; // centésima de micrón: de sobra para imprimir
@@ -138,7 +157,8 @@ export function escribir3MF(ps, filamentos, { titulo = 'Pieza', juntas = true, c
   const o = [], usados = Math.max(filamentos.length, ...ps.map(p => p.color + 1));
   const c = caja(ps), centradas = ps.map(p => mover(p, [-c.centro[0], -c.centro[1], -c.min[2]]));
   o.push('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="es-AR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n');
-  o.push(` <metadata name="Title">${esc(titulo)}</metadata>\n <metadata name="Application">Retoque 3D</metadata>\n <resources>\n  <basematerials id="1">\n`);
+  const conColor = ps.some(p => p.color || p.pintura);
+  o.push(` <metadata name="Title">${esc(titulo)}</metadata>\n <metadata name="Application">${conColor ? FORMATO : 'Retoque 3D'}</metadata>\n <metadata name="Description">Hecho con Retoque 3D</metadata>\n <resources>\n  <basematerials id="1">\n`);
   const vistos = new Set(); // Bambu Studio junta los colores iguales: a los repetidos se les cambia un punto, que no se nota
   for (let i = 0; i < usados; i++) { let h = filamentos[i] || COLORES[0]; while (vistos.has(h)) { const x = parseInt(h.slice(5), 16); h = h.slice(0, 5) + (x > 127 ? x - 1 : x + 1).toString(16).padStart(2, '0'); } vistos.add(h); o.push(`   <base name="Filamento ${i + 1}" displaycolor="${h.toUpperCase()}FF"/>\n`); }
   o.push('  </basematerials>\n');
@@ -162,13 +182,13 @@ export function escribir3MF(ps, filamentos, { titulo = 'Pieza', juntas = true, c
   o.push(' </resources>\n <build>\n' + items.map(i => `  <item objectid="${i}" transform="${pos}"/>`).join('\n') + '\n </build>\n</model>\n');
   const nombre = (p, i) => esc(p.nombre || 'Pieza ' + (i + 1)), meta = (k, v) => `<metadata key="${k}" value="${v}"/>`, parte = (p, i) => `  <part id="${i + 2}" subtype="normal_part">${meta('name', nombre(p, i))}${meta('extruder', p.color + 1)}</part>\n`;
   // Con más de un color, este archivo le dice a Bambu Studio qué filamento lleva cada pieza (las versiones viejas no miran basematerials)
-  const ajustes = (ps.some(p => p.color || p.pintura)) && '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + (items.length < ps.length
+  const ajustes = conColor && '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + (items.length < ps.length
     ? ` <object id="${items[0]}">\n  ${meta('name', esc(titulo))}${meta('extruder', ps[0].color + 1)}\n${ps.map(parte).join('')} </object>\n`
     : ps.map((p, i) => ` <object id="${i + 2}">\n  ${meta('name', nombre(p, i))}${meta('extruder', p.color + 1)}\n${parte(p, i)} </object>\n`).join('')) + '</config>\n';
   return zipSync({
     '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="application/xml"/></Types>'),
     '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),
-    '3D/3dmodel.model': partes(o), ...(ajustes && { 'Metadata/model_settings.config': strToU8(ajustes) }),
+    '3D/3dmodel.model': partes(o), ...(ajustes && { 'Metadata/model_settings.config': strToU8(ajustes), 'Metadata/project_settings.config': strToU8(proyecto(Array.from({ length: usados }, (_, i) => filamentos[i] || COLORES[0]))) }),
   }, { level: 4 });
 }
 function partes(o) { // une el texto de a tramos para no duplicar todo en memoria

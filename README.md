@@ -16,7 +16,7 @@ Editor de archivos **STL** y **3MF** para el celular. Funciona sin internet y lo
 - **Piezas:** duplicar, separar, unir y elegir el filamento de cada una.
 - Exporta 3MF (medidas en mm, piezas, filamentos y pintura) y STL. La cama que se muestra es la de una Bambu Lab A1, de 256 × 256 mm.
 
-El 3MF se lamina en Bambu Studio, donde se elige el perfil de impresión.
+Una pieza con más de un color se guarda como proyecto para la Bambu Lab A1: lleva los filamentos con sus colores y nombra los perfiles oficiales (PLA Basic, 0,20 mm, placa PEI texturada), que se pueden cambiar en Bambu Studio. La etiqueta `Application` dice `BambuStudio-…` porque es la marca del formato: sin ella, Bambu Studio 2.8 y anteriores ignoran la lista de filamentos y descartan la pintura.
 
 ## Cómo está hecha
 

@@ -359,7 +359,7 @@ $('#exportar').onclick = () => {
     const n = ($('#i-nombre').value.trim() || 'pieza').replace(/[\\/:*?"<>|\x00-\x1f]/g, '-'), juntas = $('#i-juntas')?.checked ?? true;
     trabajar('Armando el archivo…', async () => { const datos = tipo === '3mf' ? escribir3MF(l, D.filamentos, { titulo: n, juntas }) : escribirSTL(alCentro(l)); await entregar(n + '.' + tipo, datos, b.value === 'compartir'); });
   });
-  const det = () => { $('#detalle').textContent = tipo === '3mf' ? (pint ? 'Lleva la pintura. El filamento 1 de acá va a ser el 1 de tu lista en Bambu Studio.' : 'Guarda las medidas en mm, las piezas y los colores. El perfil de impresión lo elegís al laminar.') : pint ? 'El STL guarda solo la forma: los colores se pierden.' : 'Guarda solo la forma, con las medidas en mm.'; if ($('#lj')) $('#lj').hidden = tipo === 'stl'; }; det();
+  const det = () => { $('#detalle').textContent = tipo === '3mf' ? (l.some(p => p.color || p.pintura) ? 'Se abre en Bambu Studio como proyecto para la A1, con estos filamentos en PLA y capa de 0,2 mm.' : 'Guarda las medidas en mm, las piezas y los colores. El perfil de impresión lo elegís al laminar.') : pint ? 'El STL guarda solo la forma: los colores se pierden.' : 'Guarda solo la forma, con las medidas en mm.'; if ($('#lj')) $('#lj').hidden = tipo === 'stl'; }; det();
   $('#tipos').onclick = e => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); tipo = b.value; $$('#tipos button').forEach(x => x.setAttribute('aria-pressed', x === b)); det(); };
 };
 const alCentro = l => { const c = G.caja(l); return l.map(p => G.mover(p, [-c.centro[0], -c.centro[1], -c.min[2]])); };

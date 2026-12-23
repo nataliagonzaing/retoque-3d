@@ -2,6 +2,7 @@
 import { DOMParser } from 'linkedom';
 import fs from 'fs';
 import os from 'os';
+import { unzipSync } from '../lib/fflate.js';
 import F from '../lib/manifold.js';
 import binario from '../lib/manifold-wasm.js';
 import * as G from '../app/malla.js';
@@ -85,6 +86,8 @@ const vp = D.leer('x.3mf', new Uint8Array(fs.readFileSync(SAL + '/pintado.3mf'))
 { // piezas de distinto color y pintadas: cada una con su filamento
   const b2 = { ...base, color: 2, pintura: G.conPintura(base, G.pintarZona(base, C.franja(1, 2), 4, .4)).pintura }, z = D.escribir3MF([b2, rel], ['#ffffff', '#ffffff', '#d8432f', '#2f7fd1'], { titulo: 'Llavero' }), l = D.leer('x.3mf', z), [x, y] = l.placas[0].piezas;
   fs.writeFileSync(SAL + '/fino.3mf', z); ok('filamento de cada pieza', x.color === 2 && y.color === 1 && x.pintura.join() === b2.pintura.join() && l.filamentos.length === 4 && l.filamentos[2] === '#d8432f', JSON.stringify(l.filamentos));
+  { const t = n => { const u = unzipSync(D.escribir3MF(n, ['#ffffff', '#ffffff', '#d8432f', '#2f7fd1'])); return [new TextDecoder().decode(u['3D/3dmodel.model']), u['Metadata/project_settings.config'] && JSON.parse(new TextDecoder().decode(u['Metadata/project_settings.config']))]; }, [m, c] = t([b2, rel]), [m1, c1] = t([base]);
+    ok('el proyecto lleva los filamentos', /name="Application">BambuStudio-\d/.test(m) && c.filament_colour.length === 4 && c.filament_settings_id.length === 4 && c.filament_self_index.length === 4 && c.flush_volumes_matrix.length === 16, c.filament_colour.join()); ok('una pieza de un color va sin proyecto', !c1 && !/BambuStudio/.test(m1)); }
   fs.writeFileSync(SAL + '/pincel.3mf', D.escribir3MF([G.conPintura(pintadoFino, G.pintarZona(pintadoFino, C.franja(3, 5), 3, .4))], D.COLORES)); if (process.env.SALIDA) fs.cpSync(SAL, process.env.SALIDA, { recursive: true });
 }
 const vs = G.preparar(D.leer('x.stl', new Uint8Array(fs.readFileSync(SAL + '/tubo.stl'))).placas[0].piezas[0]); ok('releer STL', vs.cerrada && cerca(G.volumen(vs), V0, .05));
