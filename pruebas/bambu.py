@@ -74,7 +74,7 @@ def recorridos(ruta):  # (altura, filamento, x, y, largo) con el centro de la ca
     return r
 
 
-def clic_laminar():  # el botón es la franja verde de arriba a la derecha
+def clic_laminar(donde=.5):  # el botón es la franja verde de arriba a la derecha
     from PIL import Image
     corre("import", "-window", "root", "capturas/boton.png")
     im = Image.open("capturas/boton.png").convert("RGB")
@@ -88,9 +88,13 @@ def clic_laminar():  # el botón es la franja verde de arriba a la derecha
         return print("   no encuentro el botón verde; tonos:", tonos.most_common(5), im.size)
     y = min(filas) + 8
     l = filas.get(y) or filas[min(filas)]
-    x = (l[0] + l[-1]) // 2
+    x = int(l[0] + (l[-1] - l[0]) * donde)
     print("   laminar: clic en", x, y, "botón de", l[0], "a", l[-1])
-    corre("xdotool", "mousemove", str(x), str(y), "click", "1")
+    corre("xdotool", "mousemove", str(x), str(y))
+    time.sleep(.5)
+    corre("xdotool", "mousedown", "1")
+    time.sleep(.15)
+    corre("xdotool", "mouseup", "1")
 
 
 def cuenta(l):
@@ -104,7 +108,8 @@ def cuenta(l):
 def comparar(nombre, r):
     alto = max(q[0] for q in r)
     if nombre == "soporte":
-        borde = lambda q: abs(q[2]) > 31.4 or q[3] < -21.4 or q[3] > 21.4
+        r = [q for q in r if abs(q[2]) < 32.2 and abs(q[3]) < 22.2]  # sin las purgas, que caen fuera de la pieza
+        borde = lambda q: abs(q[2]) > 31.4 or abs(q[3]) > 21.4
         aro = lambda q: 12.3 < (q[2] ** 2 + (q[3] + 4) ** 2) ** .5 < 13.1
         return {"arriba de todo (amarillo, 4)": cuenta([q for q in r if q[0] > alto - .05]), "aro (negro, 2)": cuenta([q for q in r if 6.5 < q[0] < 11.9 and aro(q)]),
                 "contorno (rojo, 3)": cuenta([q for q in r if q[0] < 39 and borde(q)]), "círculo del pincel (blanco, 1)": cuenta([q for q in r if q[0] == 6.0 and ((q[2] - 20) ** 2 + (q[3] - 8) ** 2) ** .5 < 4]),
@@ -149,7 +154,7 @@ for a in archivos:
             if "Load 3mf" in chicas[-1][1]:  # el botón OK de este cartel no responde al teclado
                 corre("xdotool", "mousemove", "--window", chicas[-1][0], str(tam(chicas[-1])[0] - 78), str(tam(chicas[-1])[1] - 35), "click", "1")
             else:
-                corre("xdotool", "key", "Return")
+                corre("xdotool", "key", "Escape" if "update" in chicas[-1][1] else "Return")
             estable = 0
         elif principal and not chicas:
             estable += 1
@@ -161,8 +166,10 @@ for a in archivos:
         corre("xdotool", "windowactivate", "--sync", principal[0])
         clic_laminar()
         g = None
-        for _ in range(45):
+        for i in range(60):
             time.sleep(2)
+            if i in (10, 22):
+                clic_laminar(.3 if i == 10 else .7)
             g = laminado(inicio)
             if g:
                 time.sleep(4)
