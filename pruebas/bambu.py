@@ -57,9 +57,10 @@ def laminado(desde):  # el G-code que Bambu Studio deja en la carpeta temporal
 
 
 def recorridos(ruta):  # (altura, filamento, x, y, largo) con el centro de la cama en 0,0
-    t, x, y, z, r, dentro = 0, 0, 0, 0, [], False
+    t, x, y, z, r, dentro, tipo = 0, 0, 0, 0, [], False, ''
     for l in open(ruta, errors="replace"):
         if l.startswith("; FEATURE:"):
+            tipo = l[10:].strip()
             dentro = not re.search("tower|Custom|Brim|Skirt|Support", l)
         m = re.match(r"T(\d)\s*$", l)
         if m:
@@ -69,7 +70,7 @@ def recorridos(ruta):  # (altura, filamento, x, y, largo) con el centro de la ca
         v = {q[0]: float(q[1:]) for q in l.split(";")[0].split()[1:] if re.fullmatch(r"[XYZEIJ]-?[\d.]+", q)}
         nx, ny, z = v.get("X", x), v.get("Y", y), v.get("Z", z)
         if v.get("E", 0) > 0 and dentro and (nx, ny) != (x, y):
-            r.append((round(z, 2), t + 1, (x + nx) / 2 - 128, (y + ny) / 2 - 128, ((nx - x) ** 2 + (ny - y) ** 2) ** .5))
+            r.append((round(z, 2), t + 1, (x + nx) / 2 - 128, (y + ny) / 2 - 128, ((nx - x) ** 2 + (ny - y) ** 2) ** .5, tipo))
         x, y = nx, ny
     return r
 
@@ -110,6 +111,14 @@ def comparar(nombre, r):
     if nombre == "soporte":
         r = [q for q in r if abs(q[2]) < 32.2 and abs(q[3]) < 22.2]  # sin las purgas, que caen fuera de la pieza
         borde = lambda q: abs(q[2]) > 31.4 or abs(q[3]) > 21.4
+        for f in (1, 2, 3, 4):
+            c, w, m = collections.Counter(), collections.Counter(), []
+            for q in r:
+                if q[0] < 39 and borde(q) and q[1] == f:
+                    c[(q[5], int(q[0] // 4) * 4)] += q[4]
+                    w[(round(abs(q[2]), 1) if abs(q[2]) > 31.4 else 'y', round(abs(q[3]), 1) if abs(q[3]) > 21.4 else 'x')] += q[4]
+                    m.append(q)
+            print("   ??", f, {k: round(v) for k, v in sorted(c.items())}, "||", {k: round(v) for k, v in w.most_common(8)}, m[:2], m[len(m) // 2:][:2])
         aro = lambda q: 12.3 < (q[2] ** 2 + (q[3] + 4) ** 2) ** .5 < 13.1
         return {"arriba de todo (amarillo, 4)": cuenta([q for q in r if q[0] > alto - .05]), "aro (negro, 2)": cuenta([q for q in r if 6.5 < q[0] < 11.9 and aro(q)]),
                 "contorno (rojo, 3)": cuenta([q for q in r if q[0] < 39 and borde(q)]), "círculo del pincel (blanco, 1)": cuenta([q for q in r if q[0] == 6.0 and ((q[2] - 20) ** 2 + (q[3] - 8) ** 2) ** .5 < 4]),
