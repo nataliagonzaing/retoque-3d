@@ -74,6 +74,20 @@ def recorridos(ruta):  # (altura, filamento, x, y, largo) con el centro de la ca
     return r
 
 
+def clic_laminar():  # el botón es la franja verde de arriba a la derecha
+    from PIL import Image
+    corre("import", "-window", "root", "capturas/boton.png")
+    im = Image.open("capturas/boton.png").convert("RGB")
+    w, h = im.size
+    v = [(x, y) for y in range(20, 110) for x in range(w // 2, w) if im.getpixel((x, y))[1] > 140 and im.getpixel((x, y))[0] < 60 and im.getpixel((x, y))[2] < 120]
+    if not v:
+        return print("   no encuentro el botón verde")
+    xs, ys = sorted(q[0] for q in v), sorted(q[1] for q in v)
+    x, y = xs[len(xs) * 2 // 3], ys[len(ys) // 2]
+    print("   laminar: clic en", x, y, "de", len(v), "puntos verdes", xs[0], xs[-1])
+    corre("xdotool", "mousemove", str(x), str(y), "click", "1")
+
+
 def cuenta(l):
     c = collections.Counter()
     for q in l:
@@ -140,7 +154,7 @@ for a in archivos:
         print("   pantalla:", leer(os.path.basename(a))[:700])
         inicio = time.time() - 1
         corre("xdotool", "windowactivate", "--sync", principal[0])
-        corre("xdotool", "key", "--clearmodifiers", "ctrl+r")
+        clic_laminar()
         g = None
         for _ in range(45):
             time.sleep(2)

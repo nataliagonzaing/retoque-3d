@@ -137,7 +137,7 @@ const FORMATO = 'BambuStudio-02.00.00.95';
 const A1 = { maquina: 'Bambu Lab A1 0.4 nozzle', modelo: 'Bambu Lab A1', proceso: '0.20mm Standard @BBL A1', filamento: 'Bambu PLA Basic @BBL A1', placa: 'Textured PEI Plate' };
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255), luz = c => c[0] * .3 + c[1] * .59 + c[2] * .11;
 // mm³ para limpiar la boquilla al pasar de un color a otro: aclarar pide mucho más que oscurecer
-export const purga = (de, a) => { if (de === a) return 0; const x = rgb(de), y = rgb(a); return Math.round(110 + 200 * Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) / Math.sqrt(3) + 480 * Math.max(0, luz(y) - luz(x)) ** .85); };
+export const purga = (de, a) => { const x = rgb(de), y = rgb(a); return Math.round(110 + 200 * Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) / Math.sqrt(3) + 480 * Math.max(0, luz(y) - luz(x)) ** .85); };
 function proyecto(colores) {
   const n = colores.length, cada = x => Array(n).fill(x), l = colores.map(c => c.toUpperCase());
   return JSON.stringify({
