@@ -190,7 +190,7 @@ function verFranja() { const q = o.pinta, p = D.piezas[q.num]; if (p && q.modo =
 
 /* ---------- llavero ---------- */
 let pide = null, tLlav, encuadre = 54; // pide: lo que se tocó y todavía no se armó
-const DE_CERO = { fondo: 'afuera', tol: 18, n: 0, suave: 3, fino: true, mide: 50, relieve: .8, modo: 'parejo', forma: 'contorno', borde: 2, espesor: 3, base: null, sinRelieve: [], conOjal: true, ancho: 8, agujero: 4, afuera: 2, p: null };
+const DE_CERO = { fondo: 'afuera', tol: 18, n: 0, suave: 2, fino: true, mide: 50, relieve: .8, modo: 'parejo', forma: 'contorno', borde: 2, espesor: 3, base: null, sinRelieve: [], conOjal: true, ancho: 8, agujero: 4, afuera: 2, p: null };
 const ql = () => pide?.q || { ...DE_CERO, ...D.llavero.q }, LIM = { mide: [8, 250], relieve: [.2, 10], borde: [0, 30], espesor: [.6, 30], ancho: [4, 40], agujero: [1.5, 36], afuera: [-30, 18], tol: [4, 70], suave: [0, 10], n: [1, 4] };
 const DE_IMAGEN = ['fondo', 'tol', 'n'], DE_ZONAS = ['suave', 'fino', 'mide']; // lo que obliga a leer de nuevo la imagen, y lo que obliga a rehacer los bordes
 let zonasDe = {}; // lo último que se calculó de la imagen: cambiar el ojal o la base no la vuelve a leer

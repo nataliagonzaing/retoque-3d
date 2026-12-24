@@ -388,7 +388,7 @@ export function enBorde(cont, p) {
 export function llavero(zonas, silueta, q) {
   const CS = M.CrossSection, usados = [], T = x => (usados.push(x), x), junta = l => T(CS.union(l)), saca = m => { T(m); return { ...limpiar({ ...sacar(m) }), cerrada: true }; };
   try {
-    let ya = null; const antes = T(new CS(silueta, 'EvenOdd')), cs = zonas.map(z => { let c = T(new CS(z.polis, 'EvenOdd')); if (ya) c = T(c.subtract(ya)); ya = ya ? junta([ya, c]) : c; return c; });
+    let ya = null; const antes = T(new CS(silueta, 'Positive')), cs = zonas.map(z => { let c = T(new CS(z.polis, 'Positive')); if (ya) c = T(c.subtract(ya)); ya = ya ? junta([ya, c]) : c; return c; });
     let base, islas = 1; const afuera = c => T(new CS(c.toPolygons().filter(l => area2(l) > 0), 'Positive'));
     if (q.forma === 'contorno') { // agranda y vuelve a achicar: así se juntan las partes sueltas y no quedan rincones filosos
       islas = afuera(antes).decompose().map(T).filter(x => x.area() > .5).length;
@@ -398,14 +398,14 @@ export function llavero(zonas, silueta, q) {
       if (q.forma === 'redonda') { for (let i = 1; i < 300; i++) { const [p] = lejos(); c = [c[0] + (p[0] - c[0]) / (i + 1), c[1] + (p[1] - c[1]) / (i + 1)]; } base = T(T(CS.circle(lejos()[1] + q.borde, 180)).translate(c)); }
       else { const t = [max[0] - min[0] + 2 * q.borde, max[1] - min[1] + 2 * q.borde], r = Math.min(3, t[0] / 3, t[1] / 3); base = T(T(T(CS.square([t[0] - 2 * r, t[1] - 2 * r], true)).offset(r, 'Round', 2, 64)).translate(c)); }
     }
-    base = T(base.simplify(.015)); const contorno = base.toPolygons().map(l => l.map(p => [p[0], p[1]])); let ojal = null, agujero = null, cuerpoB = base;
+    base = T(base.simplify(.003)); const contorno = base.toPolygons().map(l => l.map(p => [p[0], p[1]])); let ojal = null, agujero = null, cuerpoB = base;
     if (q.ojal) {
       const { min, max } = base.bounds(), k = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2], t = [(max[0] - min[0]) / 2, (max[1] - min[1]) / 2], { ancho, agujero: hueco, afuera: x } = q.ojal; let pide;
       if (q.ojal.p) pide = [k[0] + q.ojal.p[0] * t[0], k[1] + q.ojal.p[1] * t[1]];
       else { let s = 0, m = 0; for (const l of contorno) for (let i = 0; i < l.length; i++) { const a = l[i], b = l[(i + 1) % l.length], w = a[0] * b[1] - b[0] * a[1]; s += w; m += (a[0] + b[0]) * w; } const cx = m / (3 * s); let y = min[1]; for (const l of contorno) for (let i = 0; i < l.length; i++) { const a = l[i], b = l[(i + 1) % l.length]; if ((a[0] - cx) * (b[0] - cx) <= 0 && a[0] !== b[0]) y = Math.max(y, a[1] + (b[1] - a[1]) * (cx - a[0]) / (b[0] - a[0])); } pide = [cx, y]; } // arriba, sobre el centro de peso: cuelga derecho
       const e = enBorde(contorno, pide), c = [e.p[0] + e.n[0] * x, e.p[1] + e.n[1] * x], disco = (r, n = 96) => T(T(CS.circle(r, n)).translate(c)), aro = junta([base, disco(ancho / 2)]);
       const curva = T(T(T(aro.offset(1.6, 'Round')).offset(-1.6, 'Round')).intersect(disco(ancho / 2 + 3.5))); // redondea el encuentro con la base, donde más se quiebra
-      agujero = disco(hueco / 2); cuerpoB = T(T(junta([aro, curva]).subtract(agujero)).simplify(.01)); ojal = { c, p: [(e.p[0] - k[0]) / (t[0] || 1), (e.p[1] - k[1]) / (t[1] || 1)], k, t };
+      agujero = disco(hueco / 2); cuerpoB = T(T(junta([aro, curva]).subtract(agujero)).simplify(.003)); ojal = { c, p: [(e.p[0] - k[0]) / (t[0] || 1), (e.p[1] - k[1]) / (t[1] || 1)], k, t };
     }
     const libre = agujero && T(agujero.offset(.6, 'Round')), limpia = c => libre ? T(c.subtract(libre)) : c, sube = (c, alto, z) => saca(T(c.extrude(alto)).translate([0, 0, z])), relieves = [], con = zonas.map((_, i) => i).filter(i => zonas[i].ve).sort((a, b) => (b === q.primero) - (a === q.primero)); // en escalones, el color de la base va abajo: ahorra un cambio y el canto queda parejo
     con.forEach((i, k) => { const c = limpia(q.modo === 'escalones' ? junta(con.slice(k).map(j => cs[j])) : cs[i]); if (c.area() > .05) relieves.push({ i, ...sube(c, q.relieve, q.espesor + (q.modo === 'escalones' ? k * q.relieve : 0)) }); });

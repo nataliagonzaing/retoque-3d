@@ -6,7 +6,7 @@ Editor de archivos **STL** y **3MF** para el celular, con un armador de **llaver
 
 ## Qué hace
 
-- **Llavero:** abre un dibujo, un logo o una foto en JPG, PNG o WebP, le saca el fondo, lo separa en 1 a 4 colores y arma la base, el relieve y el ojal. El ojal se arrastra por el borde. La base sigue el contorno o es redonda o rectangular, y une las partes sueltas. Lee los medios tonos del borde para ubicarlo con menos de un píxel de error, y lleva a 0,45 mm los trazos más finos que la boquilla; el 3MF pide paredes Arachne para que las letras chicas no se pierdan. «En escalones» pone cada color a su altura: la impresora cambia de filamento una vez por color.
+- **Llavero:** abre un dibujo, un logo o una foto en JPG, PNG o WebP, le saca el fondo, lo separa en 1 a 4 colores y arma la base, el relieve y el ojal. El ojal se arrastra por el borde. La base sigue el contorno o es redonda o rectangular, y une las partes sueltas. Lee los medios tonos del borde para ubicarlo con menos de un píxel de error, busca las esquinas y ajusta curvas entre ellas, así no se ve el escalonado de los píxeles; el 3MF pide paredes Arachne para que las letras chicas no se pierdan. «En escalones» pone cada color a su altura: la impresora cambia de filamento una vez por color.
 - Abre STL (binario y de texto) y 3MF, también proyectos de Bambu Studio con varias placas, partes y pintura.
 - **Cara:** se toca una cara para extruirla o hundirla, con margen opcional. En una superficie curva el espesor cambia parejo: sirve para agrandar o achicar un agujero.
 - **Pintar:** pincel con el dedo, cara completa, franja por altura o la pieza entera, con los 4 filamentos del AMS lite. El pincel parte los triángulos como Bambu Studio, así que la pintura llega igual al laminar.
