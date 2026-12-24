@@ -199,7 +199,7 @@ for a in archivos:
                     if not re.match(r"G[0123] ", l): continue
                     v = {q[0]: float(q[1:]) for q in l.split(";")[0].split()[1:] if re.fullmatch(r"[XYZEIJ]-?[\d.]+", q)}
                     nx, ny, z = v.get("X", x), v.get("Y", y), v.get("Z", z)
-                    if v.get("E", 0) > 0 and (nx, ny) != (x, y) and abs(z - 3.8) < .01 and max(abs(nx - 128), abs(ny - 128)) < 34 and max(abs(x - 128), abs(y - 128)) < 34:
+                    if v.get("E", 0) > 0 and (nx, ny) != (x, y) and abs(z - 3.8) < .01 and max(abs(nx - 128), abs(ny - 128)) < 42 and max(abs(x - 128), abs(y - 128)) < 42:
                         b += struct.pack("<5hB", *(round((q - 128) * 500) for q in (x, y, nx, ny)), round(an * 1000), T)
                     x, y = nx, ny
                 t = base64.b64encode(zlib.compress(bytes(b), 9)).decode(); print("CAPA", len(b) // 11, len(t))
