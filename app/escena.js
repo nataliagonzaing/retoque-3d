@@ -199,17 +199,17 @@ export function gestos(ev) {
     const f = !modo && ev.puedeForma(); if (f && cerca(e, new T.Vector3(...f), 34)) modo = 'forma';
     if (modo) { e.stopPropagation(); e.preventDefault(); lienzo.setPointerCapture(e.pointerId); }
   }, true);
-  let cola = null;
+  let cola = null; const lleva = x => { const z = ev.enPlano(), h = z === null ? tocada(x) : enPlano(x, z); if (h) ev.forma(h); };
   caja.addEventListener('pointermove', e => {
     if (modo === 'pincel') { if (!pasos.length) requestAnimationFrame(() => { const l = pasos; pasos = []; for (const x of l) { const h = bajoDedo(x); if (modo === 'pincel') ev.trazo('sigue', h); } if (modo === 'pincel') ev.trazo('muestra'); }); const l = e.getCoalescedEvents?.() || []; pasos.push(...(l.length ? l.filter((_, i) => i % 2 === 0 || i === l.length - 1) : [e])); return; }
     if (!modo) return; e.stopPropagation();
     if (modo === 'flecha') { const d = datosF; datosF = guardada; const s = largo(e); datosF = d; ev.flecha(s - s0); }
-    else { if (!cola) requestAnimationFrame(() => { const x = cola; cola = null; const z = ev.enPlano(), h = x && modo && (z === null ? tocada(x) : enPlano(x, z)); if (h) ev.forma(h); }); cola = e; }
+    else { if (!cola) requestAnimationFrame(() => { const x = cola; cola = null; if (x) lleva(x); }); cola = e; }
   }, true);
   const fin = e => {
     if (e.target !== lienzo && !modo) return; dedos = Math.max(0, dedos - 1);
     if (modo === 'pincel') { for (const x of pasos) ev.trazo('sigue', bajoDedo(x)); pasos = []; modo = ''; ev.trazo('termina'); return; }
-    if (modo) { e.stopPropagation(); const f = modo === 'forma'; modo = ''; ini = null; if (f) ev.soltada(); return; }
+    if (modo) { e.stopPropagation(); const f = modo === 'forma', x = cola; modo = ''; ini = cola = null; if (f) { if (x) lleva(x); ev.soltada(); } return; } // si se soltó antes de dibujar, falta el último movimiento
     if (e.type === 'pointerup' && ini && Math.hypot(e.clientX - ini[0], e.clientY - ini[1]) < 9 && performance.now() - ini[2] < 450) ev.toque(tocada(e));
     ini = null;
   };
