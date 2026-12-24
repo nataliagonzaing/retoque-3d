@@ -190,25 +190,39 @@ function verFranja() { const q = o.pinta, p = D.piezas[q.num]; if (p && q.modo =
 
 /* ---------- llavero ---------- */
 let pide = null, tLlav, encuadre = 54; // pide: lo que se tocó y todavía no se armó
-const DE_CERO = { fondo: 'afuera', tol: 18, n: 0, suave: 4, mide: 50, relieve: .8, modo: 'parejo', forma: 'contorno', borde: 2, espesor: 3, base: null, sinRelieve: [], conOjal: true, ancho: 8, agujero: 4, afuera: 2, p: null };
-const ql = () => pide?.q || D.llavero.q, LIM = { mide: [8, 250], relieve: [.2, 10], borde: [0, 30], espesor: [.6, 30], ancho: [4, 40], agujero: [1.5, 36], afuera: [-30, 18], tol: [4, 70], suave: [0, 10], n: [1, 4] };
-const DE_IMAGEN = ['fondo', 'tol', 'n', 'suave'];
+const DE_CERO = { fondo: 'afuera', tol: 18, n: 0, suave: 3, fino: true, mide: 50, relieve: .8, modo: 'parejo', forma: 'contorno', borde: 2, espesor: 3, base: null, sinRelieve: [], conOjal: true, ancho: 8, agujero: 4, afuera: 2, p: null };
+const ql = () => pide?.q || { ...DE_CERO, ...D.llavero.q }, LIM = { mide: [8, 250], relieve: [.2, 10], borde: [0, 30], espesor: [.6, 30], ancho: [4, 40], agujero: [1.5, 36], afuera: [-30, 18], tol: [4, 70], suave: [0, 10], n: [1, 4] };
+const DE_IMAGEN = ['fondo', 'tol', 'n'], DE_ZONAS = ['suave', 'fino', 'mide']; // lo que obliga a leer de nuevo la imagen, y lo que obliga a rehacer los bordes
 let zonasDe = {}; // lo último que se calculó de la imagen: cambiar el ojal o la base no la vuelve a leer
-function zonasL(img, q) { const k = DE_IMAGEN.map(x => q[x]).join(); if (zonasDe.img !== img || zonasDe.k !== k) { const s = L.separarColores(img, q); zonasDe = { img, k, s, b: s.vacia ? null : L.bordes(s) }; } return zonasDe; }
-function rehacer(dq, clave = '') { pide = { q: { ...ql(), ...dq }, clave }; clearTimeout(tLlav); const pesa = clave && DE_IMAGEN.includes(clave); tLlav = setTimeout(() => { const x = pide; pide = null; if (!x || !D.llavero) return; const f = () => armarLlavero(x.q, x.clave); if (pesa && !enCampo()) return trabajar('Leyendo la imagen…', f); try { f(); } catch (e) { fallo(e); } }, clave ? 110 : 0); }
+function zonasL(img, q) {
+  const f = l => l.map(x => q[x]).join(), k = f(DE_IMAGEN), k2 = f(DE_ZONAS), t = performance.now(); if (zonasDe.img !== img || zonasDe.k !== k) zonasDe = { img, k, s: L.separarColores(img, q) };
+  if (zonasDe.k2 !== k2) { zonasDe.k2 = k2; zonasDe.b = zonasDe.s.vacia ? { vacia: true } : L.zonas(zonasDe.s, q); tardo = performance.now() - t; } return zonasDe;
+}
+let tardo = 0;
+function rehacer(dq, clave = '') {
+  pide = { q: { ...ql(), ...dq }, clave }; clearTimeout(tLlav); const pesa = [...DE_IMAGEN, ...DE_ZONAS].includes(clave);
+  const va = () => {
+    if (pesa && agarrado && tardo > 150) return tLlav = setTimeout(va, 80); // en un celular lento, el deslizador espera a que lo suelten
+    const x = pide; pide = null; if (!x || !D.llavero) return; const f = () => armarLlavero(x.q, x.clave);
+    if (pesa && !enCampo()) return trabajar('Leyendo la imagen…', f); try { f(); } catch (e) { fallo(e); }
+  }; tLlav = setTimeout(va, clave ? 110 : 0);
+}
 function armarLlavero(q, clave, img = D.llavero.img, nuevo) {
-  const { s, b } = zonasL(img, q); if (s.vacia) throw Error(q.fondo === 'dejar' ? 'La imagen quedó vacía. Probá con otra.' : 'Con ese ajuste se borró toda la imagen. Probá sacando menos fondo o dejándolo.');
+  const { s, b } = zonasL(img, q); if (s.vacia || b.vacia) throw Error(q.fondo === 'dejar' ? 'La imagen quedó vacía. Probá con otra.' : 'Con ese ajuste se borró toda la imagen. Probá sacando menos fondo o dejándolo.');
   const viejo = nuevo ? null : D.llavero, cols = s.colores, k = q.mide / Math.max(b.ancho, b.alto); let fil = D.filamentos, base = q.base, sin = q.sinRelieve;
   if (viejo?.colores.join() !== cols.join()) { // cambió la paleta: lo que se eligió a mano se mantiene si el color sigue estando
     const era = viejo ? cols.map(c => viejo.colores.findIndex(x => L.distintos(x, c) < 12)) : []; sin = sin.length ? cols.flatMap((_, i) => sin.includes(era[i]) ? [i] : []) : sin;
     const l = cols.map((c, i) => era[i] >= 0 && viejo.colores[era[i]] !== D.filamentos[era[i]] ? D.filamentos[era[i]] : c); for (const c of ['#2b2f36', '#e8e4da', '#d8432f', '#f0b429', '#2f6fd1', '#3f9b57']) if (l.length < 4 && l.every(x => L.distintos(x, c) > 18)) l.push(c);
     const eraBase = viejo && D.filamentos[base]; fil = l; base = q.baseElegida && eraBase ? l.reduce((a, c, i) => L.distintos(c, eraBase) < L.distintos(l[a], eraBase) ? i : a, 0) : null;
   }
-  if (base === null) { const o1 = fil.map((c, i) => [L.luz(c), i]).sort((a, c) => a[0] - c[0]), claro1 = cols.length === 1 && L.luz(cols[0]) < 90; base = claro1 ? o1[o1.length - 1][1] : o1[0][1]; } // la base va en el más oscuro, salvo que la imagen ya sea toda oscura
+  if (base === null) { // la base va en el color oscuro del dibujo. Si no tiene, en el que menos toca el contorno: contrasta y no suma otro filamento
+    const orden = l => l.sort((a, c) => a[0] - c[0]), o1 = orden(fil.map((c, i) => [L.luz(c), i])), del = orden(cols.map((_, i) => [L.luz(fil[i]), i]));
+    base = cols.length === 1 ? o1[L.luz(fil[0]) < 90 ? o1.length - 1 : 0][1] : del[0][0] < 70 ? del[0][1] : b.orilla.indexOf(Math.min(...b.orilla));
+  }
   q = { ...q, base, sinRelieve: sin }; q.agujero = Math.min(q.agujero, q.ancho - 2); q.afuera = Math.max(-30, Math.min(q.afuera, q.ancho / 2 - .6));
   const zonas = b.zonas.map((p, i) => ({ ve: !sin.includes(i), polis: p.map(l => l.map(([x, y]) => [x * k, y * k])) })), r = G.llavero(zonas, b.todo.map(l => l.map(([x, y]) => [x * k, y * k])), { ...q, ojal: q.conOjal ? q : null, primero: q.base }), pr = (x, nombre, color) => ({ nombre, color, pintura: null, v: x.v, t: x.t, cerrada: true, delLlavero: true });
   const hechas = [pr(r.base, 'Base', base), ...r.relieves.map(x => pr(x, L.nombreColor(fil[x.i]), x.i))], otras = nuevo ? [] : D.piezas.filter(p => !p.delLlavero), pierde = !nuevo && retocado();
-  cambiar([...hechas, ...otras], { filamentos: fil, llavero: { img, q, colores: cols, transparente: s.transparente, hechas: hechas.map(p => [p.v, p.color]), contorno: r.contorno, ojal: r.ojal }, ...nuevo }, clave);
+  cambiar([...hechas, ...otras], { filamentos: fil, llavero: { img, q, colores: cols, transparente: s.transparente, hechas: hechas.map(p => [p.v, p.color]), contorno: r.contorno, ojal: r.ojal, finos: b.finos }, ...nuevo }, clave);
   const mayor = Math.max(...G.caja(D.piezas).tam); if (!nuevo && Math.abs(Math.log(mayor / encuadre)) > .3) { V.encuadrar(G.caja(D.piezas)); encuadre = mayor; } else if (nuevo) encuadre = mayor;
   if (pierde) avisar('Rehice el llavero desde la imagen y se fueron los retoques de las otras herramientas. Con deshacer vuelven.', 6500); else if (r.islas > 1 && nuevo) avisar('La imagen tiene ' + r.islas + ' partes sueltas: la base las une.', 5000);
 }
@@ -225,7 +239,8 @@ function panelLlavero() {
     <div class="fila" style="align-items:end"><div class="tintas" style="flex-wrap:wrap;gap:5px">${l.colores.map((_, i) => `<button data-a="colorL" data-x="${i}" class="${q.sinRelieve.includes(i) ? 'plano' : ''}" aria-label="Color ${i + 1}: ${L.nombreColor(D.filamentos[i])}" style="background:${D.filamentos[i]};color:${claro(D.filamentos[i]) ? '#111' : '#fff'}">${i + 1}</button>`).join('')}</div><div class="fijo" style="width:112px">${paso('L_n', 'Colores', l.colores.length, '')}</div></div>
     ${l.transparente ? '' : seg('fondoL', [['afuera', 'Sacar fondo'], ['todo', 'Y los huecos'], ['dejar', 'Dejarlo']], q.fondo)}
     <div class="fila">${barra('suave', 'Suavizar los bordes')}${l.transparente || q.fondo === 'dejar' ? '' : barra('tol', 'Cuánto fondo sacar')}</div>
-    ${l.colores.length - q.sinRelieve.length > 1 ? seg('modoL', [['parejo', 'Al mismo nivel'], ['escalones', 'En escalones']], q.modo) : ''}<p class="nota">${cambiosL() ? `Unos ${cambiosL()} cambios de filamento con capas de 0,2 mm.${q.modo === 'parejo' && cambiosL() > 5 ? ' En escalones gasta menos.' : ''}` : 'Sin cambios de filamento.'}</p>`;
+    <label class="marca"><input type="checkbox" id="i-finoL" ${q.fino ? 'checked' : ''}>Engrosar los trazos muy finos</label>
+    ${l.colores.length - q.sinRelieve.length > 1 ? seg('modoL', [['parejo', 'Al mismo nivel'], ['escalones', 'En escalones']], q.modo) : ''}<p class="nota">${cambiosL() ? `Unos ${cambiosL()} cambios de filamento con capas de 0,2 mm.${q.modo === 'parejo' && cambiosL() > 5 ? ' En escalones gasta menos.' : ''}` : 'Sin cambios de filamento.'}</p>${l.finos > 20 ? '<p class="nota">El dibujo tiene trazos más finos que la boquilla. Si lo agrandás, quedan más nítidos.</p>' : ''}`;
   } else if (P === 'base') h += `${seg('formaL', [['contorno', 'Contorno'], ['redonda', 'Redonda'], ['recta', 'Rectangular']], q.forma)}<div class="fila">${P2('borde', 'Borde', .5)}${P2('espesor', 'Espesor', .2)}</div><div class="fila"><div class="tintas">${muestras('baseL', q.base)}</div><button class="linea fijo" data-a="colores">Colores</button></div>`;
   else h += `${seg('conOjalL', [[true, 'Con ojal'], [false, 'Sin ojal']], q.conOjal)}${q.conOjal ? `<div class="fila">${P2('ancho', 'Diámetro', .5)}${P2('agujero', 'Agujero', .5)}</div><div class="fila">${P2('afuera', 'Hacia afuera', .5)}<button class="linea" data-a="ojalArriba" style="align-self:end;height:46px">Llevar arriba</button></div>` : ''}`;
   if (retocado()) h += '<p class="nota">Retocaste el llavero con otra herramienta. Si cambiás algo acá, se arma de nuevo sin esos retoques.</p>';
@@ -240,10 +255,10 @@ const FIRMAS = [[0x89, 0x50, 0x4e, 0x47], [0xff, 0xd8, 0xff], [0x47, 0x49, 0x46,
 async function abrirImagen(nombreArchivo, bytes) {
   await trabajar('Leyendo la imagen…', async () => {
     let m; try { m = await createImageBitmap(new Blob([bytes])); } catch { throw Error('No pude leer esa imagen. Probá con una en JPG, PNG o WebP.'); }
-    const k = Math.min(1, 480 / Math.max(m.width, m.height)), w = Math.max(2, Math.round(m.width * k)), h = Math.max(2, Math.round(m.height * k)), c = document.createElement('canvas'); let de = m, dw = m.width, dh = m.height; // achicar de a mitades conserva los trazos finos
+    const k = Math.min(1, 900 / Math.max(m.width, m.height)), w = Math.max(2, Math.round(m.width * k)), h = Math.max(2, Math.round(m.height * k)), c = document.createElement('canvas'); let de = m, dw = m.width, dh = m.height; // achicar de a mitades conserva los trazos finos
     const pasa = (a, b) => { const t = document.createElement('canvas'); t.width = a; t.height = b; const x = t.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(de, 0, 0, a, b); de = t; dw = a; dh = b; }; while (dw > 2 * w) pasa(Math.ceil(dw / 2), Math.ceil(dh / 2));
     c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(de, 0, 0, w, h); m.close(); const img = { w, h, d: x.getImageData(0, 0, w, h).data }; let q = { ...DE_CERO }; const { s } = zonasL(img, q);
-    if (!s.transparente && s.parejo < .6) q = { ...q, fondo: 'dejar', n: 4, forma: 'recta' }; else if (s.vacia) q.fondo = 'dejar'; pide = null; $('#aviso').hidden = true; // sin un fondo liso es una foto: va entera y en 4 tonos
+    if (!s.transparente && s.parejo < .6) q = { ...q, fondo: 'dejar', n: 4, forma: 'recta', suave: 5 }; else if (s.vacia || zonasL(img, q).b.vacia) q.fondo = 'dejar'; pide = null; $('#aviso').hidden = true; // sin un fondo liso es una foto: va entera y en 4 tonos
     ejemplo = false; activa = -1; util = 'llavero'; o.parte = 'imagen';
     armarLlavero(q, '', img, { nombre: nombreArchivo.replace(/\.\w+$/, '') || 'Llavero' }); V.encuadrar(G.caja(D.piezas), [-.22, -.75, 1.25]);
   });
@@ -381,7 +396,7 @@ function cifras(menos) { // actualiza los demás campos sin perder el que se est
 // Salir de un campo tocando «Aplicar» dispara primero este evento: si el panel se rearmara ahí, el toque se perdería
 let abajo = false; const panelLuego = () => { clearTimeout(tPanel); tPanel = setTimeout(() => abajo ? panelLuego() : panel(), 350); };
 addEventListener('pointerdown', e => { abajo = true; agarrado = e.target.type === 'range'; }, true); for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => abajo = agarrado = false, true);
-$('#panel').addEventListener('change', e => { if (e.target.id === 'i-pasante') { o.pasante = e.target.checked; verForma(); } if (e.target.id === 'i-cuida') o.pinta.cuida = e.target.checked; if (e.target.dataset.n || e.target.id === 'i-pasante' || e.target.dataset.r) panelLuego(); });
+$('#panel').addEventListener('change', e => { if (e.target.id === 'i-pasante') { o.pasante = e.target.checked; verForma(); } if (e.target.id === 'i-cuida') o.pinta.cuida = e.target.checked; if (e.target.id === 'i-finoL') { e.target.blur(); rehacer({ fino: e.target.checked }, 'fino'); } if (e.target.dataset.n || e.target.id === 'i-pasante' || e.target.dataset.r) panelLuego(); });
 $('#panel').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
 $('#panel').addEventListener('focusin', e => { if (e.target.dataset.n) e.target.select(); });
 $('#deshacer').onclick = () => volver(atras, adelante); $('#rehacer').onclick = () => volver(adelante, atras);

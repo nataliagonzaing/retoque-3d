@@ -180,11 +180,12 @@ export function escribir3MF(ps, filamentos, { titulo = 'Pieza', juntas = true, c
     items = [id];
   } else items = ps.map((_, i) => i + 2);
   o.push(' </resources>\n <build>\n' + items.map(i => `  <item objectid="${i}" transform="${pos}"/>`).join('\n') + '\n </build>\n</model>\n');
-  const nombre = (p, i) => esc(p.nombre || 'Pieza ' + (i + 1)), meta = (k, v) => `<metadata key="${k}" value="${v}"/>`, parte = (p, i) => `  <part id="${i + 2}" subtype="normal_part">${meta('name', nombre(p, i))}${meta('extruder', p.color + 1)}</part>\n`;
+  const nombre = (p, i) => esc(p.nombre || 'Pieza ' + (i + 1)), meta = (k, v) => `<metadata key="${k}" value="${v}"/>`, paredes = l => l.some(p => p.delLlavero) ? meta('wall_generator', 'arachne') : '', parte = (p, i) => `  <part id="${i + 2}" subtype="normal_part">${meta('name', nombre(p, i))}${meta('extruder', p.color + 1)}</part>\n`;
+  // Los llaveros piden paredes Arachne: el método clásico, que trae el perfil de la A1, se saltea los trazos finos de las letras
   // Con más de un color, este archivo le dice a Bambu Studio qué filamento lleva cada pieza (las versiones viejas no miran basematerials)
   const ajustes = conColor && '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + (items.length < ps.length
-    ? ` <object id="${items[0]}">\n  ${meta('name', esc(titulo))}${meta('extruder', ps[0].color + 1)}\n${ps.map(parte).join('')} </object>\n`
-    : ps.map((p, i) => ` <object id="${i + 2}">\n  ${meta('name', nombre(p, i))}${meta('extruder', p.color + 1)}\n${parte(p, i)} </object>\n`).join('')) + '</config>\n';
+    ? ` <object id="${items[0]}">\n  ${meta('name', esc(titulo))}${meta('extruder', ps[0].color + 1)}${paredes(ps)}\n${ps.map(parte).join('')} </object>\n`
+    : ps.map((p, i) => ` <object id="${i + 2}">\n  ${meta('name', nombre(p, i))}${meta('extruder', p.color + 1)}${paredes([p])}\n${parte(p, i)} </object>\n`).join('')) + '</config>\n';
   return zipSync({
     '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="application/xml"/></Types>'),
     '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),
