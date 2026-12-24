@@ -179,7 +179,8 @@ function bajoDedo(e) {
   if (r) r.n = unidad(normalTri(mallas[r.num].pieza, r.tri)); return r;
 }
 export const alCentro = () => { const b = lienzo.getBoundingClientRect(); return bajoDedo({ clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 }); };
-// eventos: { toque(donde), flecha(delta, fin), puedeForma(), forma(donde, fin) }
+const enPlano = (e, z) => { apuntar(e); const p = rayo.ray.intersectPlane(new T.Plane(new T.Vector3(0, 0, 1), -z), new T.Vector3()); return p && { p: p.toArray() }; }; // dónde apunta el dedo a la altura z, aunque no toque la pieza
+// eventos: { toque(donde), flecha(delta), puedeForma(), forma(donde), enPlano(), soltada() }
 export function gestos(ev) {
   let ini = null, modo = '', s0 = 0, dedos = 0;
   const largo = e => { // cuánto avanzó el dedo a lo largo de la flecha
@@ -203,12 +204,12 @@ export function gestos(ev) {
     if (modo === 'pincel') { if (!pasos.length) requestAnimationFrame(() => { const l = pasos; pasos = []; for (const x of l) { const h = bajoDedo(x); if (modo === 'pincel') ev.trazo('sigue', h); } if (modo === 'pincel') ev.trazo('muestra'); }); const l = e.getCoalescedEvents?.() || []; pasos.push(...(l.length ? l.filter((_, i) => i % 2 === 0 || i === l.length - 1) : [e])); return; }
     if (!modo) return; e.stopPropagation();
     if (modo === 'flecha') { const d = datosF; datosF = guardada; const s = largo(e); datosF = d; ev.flecha(s - s0); }
-    else { if (!cola) requestAnimationFrame(() => { const x = cola; cola = null; const h = x && tocada(x); if (h) ev.forma(h); }); cola = e; }
+    else { if (!cola) requestAnimationFrame(() => { const x = cola; cola = null; const z = ev.enPlano(), h = x && modo && (z === null ? tocada(x) : enPlano(x, z)); if (h) ev.forma(h); }); cola = e; }
   }, true);
   const fin = e => {
     if (e.target !== lienzo && !modo) return; dedos = Math.max(0, dedos - 1);
     if (modo === 'pincel') { for (const x of pasos) ev.trazo('sigue', bajoDedo(x)); pasos = []; modo = ''; ev.trazo('termina'); return; }
-    if (modo) { e.stopPropagation(); modo = ''; ini = null; return; }
+    if (modo) { e.stopPropagation(); const f = modo === 'forma'; modo = ''; ini = null; if (f) ev.soltada(); return; }
     if (e.type === 'pointerup' && ini && Math.hypot(e.clientX - ini[0], e.clientY - ini[1]) < 9 && performance.now() - ini[2] < 450) ev.toque(tocada(e));
     ini = null;
   };

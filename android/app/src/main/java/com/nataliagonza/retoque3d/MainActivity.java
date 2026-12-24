@@ -70,9 +70,11 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> r, FileChooserParams p) {
                 if (eleccion != null) eleccion.onReceiveValue(null);
                 eleccion = r;
+                String[] tipos = p.getAcceptTypes();
+                boolean imagen = tipos != null && tipos.length > 0 && tipos[0].startsWith("image/"); // los STL y 3MF no tienen un tipo que Android reconozca
                 try {
                     startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), ARCHIVO);
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType(imagen ? "image/*" : "*/*"), ARCHIVO);
                 } catch (ActivityNotFoundException e) {
                     eleccion = null;
                     return false;

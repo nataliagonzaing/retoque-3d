@@ -1,11 +1,12 @@
 # Retoque 3D
 
-Editor de archivos **STL** y **3MF** para el celular. Funciona sin internet y los archivos no salen del teléfono.
+Editor de archivos **STL** y **3MF** para el celular, con un armador de **llaveros desde una imagen**. Funciona sin internet y los archivos no salen del teléfono.
 
 - **App para Android:** [descargar el APK](https://github.com/nataliagonzaing/retoque-3d/releases/latest) (Android 10 o más nuevo).
 
 ## Qué hace
 
+- **Llavero:** abre un dibujo, un logo o una foto en JPG, PNG o WebP, le saca el fondo, lo separa en 1 a 4 colores y arma la base, el relieve y el ojal. El ojal se arrastra por el borde. La base sigue el contorno o es redonda o rectangular, y une las partes sueltas. «En escalones» pone cada color a su altura: la impresora cambia de filamento una vez por color.
 - Abre STL (binario y de texto) y 3MF, también proyectos de Bambu Studio con varias placas, partes y pintura.
 - **Cara:** se toca una cara para extruirla o hundirla, con margen opcional. En una superficie curva el espesor cambia parejo: sirve para agrandar o achicar un agujero.
 - **Pintar:** pincel con el dedo, cara completa, franja por altura o la pieza entera, con los 4 filamentos del AMS lite. El pincel parte los triángulos como Bambu Studio, así que la pintura llega igual al laminar.
@@ -23,6 +24,7 @@ Una pieza con más de un color se guarda como proyecto para la Bambu Lab A1: lle
 | Archivo | Qué resuelve |
 | --- | --- |
 | `app/malla.js` | Geometría: elegir caras, extruir, combinar, cortar y reparar mallas |
+| `app/llavero.js` | De una imagen a zonas de color con bordes que encajan entre sí |
 | `app/pintura.js` | Pintura fina: árbol de triángulos y formato `paint_color` |
 | `app/formatos.js` | Leer y escribir STL y 3MF |
 | `app/escena.js` | Vista 3D y gestos con los dedos |

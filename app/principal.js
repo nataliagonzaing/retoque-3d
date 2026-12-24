@@ -4,6 +4,7 @@ import binario from '../lib/manifold-wasm.js';
 import * as G from './malla.js';
 import * as V from './escena.js';
 import * as C from './pintura.js';
+import * as L from './llavero.js';
 const { bola, franja, codigo, cambiarBase } = C;
 import { leer, escribirSTL, escribir3MF, COLORES } from './formatos.js';
 
@@ -15,39 +16,45 @@ const I = p => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></sv
 const nativo = window.Nativo; // solo existe adentro del APK
 
 /* ---------- estado ---------- */
-let D = { piezas: [], filamentos: COLORES.slice(), nombre: 'Pieza' }, atras = [], adelante = [], util = 'cara', activa = -1, sel = null, ejemplo = true;
+let D = { piezas: [], filamentos: COLORES.slice(), nombre: 'Pieza', llavero: null }, atras = [], adelante = [], util = 'cara', activa = -1, sel = null, ejemplo = true;
 const o = { // lo último que se usó en cada herramienta
   soloPlana: false, d: 5, margen: 0, eje: 2, giro: 0, modo: 'girar', mov: [0, 0, 0], igual: true, tam: null, corte: null, queda: 'dos',
   tipo: 'agujero', op: 'resta', pasante: true, lugar: null, vuelta: 0, dx: 0, dy: 0, letra: 'recta', texto: 'Hola',
+  parte: 'imagen', // qué se está ajustando del llavero
   pinta: { modo: 'pincel', tinta: 2, pincel: 5, cuida: false, desde: 0, hasta: 2, num: -1 },
   f: { ancho: 10, largo: 10, alto: 5, punta: 4, agujero: 5, grosor: 3, hundir: .1 },
 };
 const visibles = () => D.piezas.filter(p => p.visible !== false), elegidas = () => activa < 0 ? D.piezas.map((_, i) => i) : [activa];
 const nombre = i => D.piezas[i].nombre || 'Pieza ' + (i + 1);
 
-function cambiar(piezas, extra = {}) {
-  atras.push(D); if (atras.length > 150) atras.shift(); adelante = [];
+let tanda = '', cuando = 0; // los toques seguidos de un mismo control se deshacen juntos
+function cambiar(piezas, extra = {}, clave = '') {
+  const sigue = clave && clave === tanda && performance.now() - cuando < 1500 && atras.length; tanda = clave; cuando = performance.now();
+  if (!sigue) atras.push(D); if (atras.length > 150) atras.shift(); adelante = [];
   for (const pesa = () => { const u = new Set(atras.flatMap(d => d.piezas.flatMap(p => [p.v.buffer, p.t.buffer]))); let s = 0; for (const b of u) s += b.byteLength; return s; }; atras.length > 3 && pesa() > 4e8;) atras.shift(); // lo compartido se cuenta una vez
   D = { ...D, piezas, ...extra }; refrescar();
 }
+let agarrado = false; const enCampo = () => util === 'llavero' && (agarrado || document.activeElement?.matches('#panel input')); // mientras se escribe o se arrastra, el panel no se rearma
 function refrescar() {
-  if (activa >= D.piezas.length) activa = -1; soltar(); pintar(); panel(); guardarLuego();
+  if (activa >= D.piezas.length) activa = -1; if (util === 'llavero' && !D.llavero) util = 'cara'; soltar(); pintar(); enCampo() ? medidas() : panel(); guardarLuego();
 }
 const pintar = () => V.mostrar(D.piezas, D.filamentos, D.piezas.length > 1 && ['tamano', 'ubicar', 'piezas', 'cortar'].includes(util) ? activa : -1);
 function soltar() { sel = null; o.pinta.num = -1; V.verTrazo(); o.lugar = null; o.tam = null; o.giro = 0; o.mov = [0, 0, 0]; o.corte = null; V.resaltar(); V.fantasma(); V.ponerFlecha(); V.planoCorte(); }
-function volver(de, a) { if (!de.length) return; a.push(D); D = de.pop(); refrescar(); }
+function volver(de, a) { if (!de.length) return; tanda = ''; clearTimeout(tLlav); pide = null; a.push(D); D = de.pop(); refrescar(); }
 
 /* ---------- avisos y espera ---------- */
 let tPanel, tAviso; const avisar = (t, ms = 3200) => { $('#aviso').hidden = false; $('#aviso span').textContent = t; clearTimeout(tAviso); tAviso = setTimeout(() => $('#aviso').hidden = true, ms); };
 async function trabajar(texto, f) { // deja dibujar el cartel antes de ocupar el procesador
   $('#espera').hidden = false; $('#espera span').textContent = texto; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 20)));
-  try { return await f(); } catch (e) { console.error(e); avisar(MENSAJE[e.message] || (e.message?.length > 25 ? e.message : 'No se pudo hacer ese cambio. La pieza quedó como estaba.'), 5200); } finally { $('#espera').hidden = true; }
+  try { return await f(); } catch (e) { fallo(e); } finally { $('#espera').hidden = true; }
 }
+const fallo = e => { console.error(e); avisar(MENSAJE[e.message] || (e.message?.length > 25 ? e.message : 'No se pudo hacer ese cambio. La pieza quedó como estaba.'), 5200); };
 const MENSAJE = { vacia: 'Con ese cambio no quedaría nada de la pieza.', margen: 'El margen es más grande que la cara.', curva: 'Es demasiado para esa superficie curva: probá con una medida más chica.' };
 const cerrada = p => p.cerrada || (avisar('Esta malla tiene huecos que no pude cerrar. Podés escalarla, girarla y exportarla, pero no cambiarle la forma.', 6000), false);
 
 /* ---------- herramientas ---------- */
 const UTIL = {
+  llavero: ['Llavero', 'M12 21a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13M12 8a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5M9.500 14.500l1.800 1.800 3.400-3.400'],
   cara: ['Cara', 'M4 15.500 12 20l8-4.500M4 15.500 12 11l8 4.500M12 11V3M9 6l3-3 3 3'],
   pintar: ['Pintar', 'M14.500 4.500 19.500 9.500 11 18H6v-5zM12 7l5 5M3.500 21h17'],
   tamano: ['Tamaño', 'M4 20h9v-9H4zM13 4h7v7M20 4l-6 6'],
@@ -78,9 +85,9 @@ const FORMAS = {
 
 function panel() {
   clearTimeout(tPanel);
-  $$('nav button').forEach(b => b.setAttribute('aria-pressed', b.dataset.u === util)); $('#deshacer').disabled = !atras.length; $('#rehacer').disabled = !adelante.length;
+  $$('nav button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.u === util); if (b.dataset.u === 'llavero') b.hidden = !D.llavero; }); $('#deshacer').disabled = !atras.length; $('#rehacer').disabled = !adelante.length;
   const p = $('#panel'), sube = p.scrollTop; let h = '', guia = '';
-  if (!D.piezas.length) guia = 'Abrí un archivo STL o 3MF para empezar';
+  if (!D.piezas.length) guia = 'Abrí una pieza o una imagen para empezar';
   else if (util === 'cara') {
     if (!sel) { guia = 'Tocá una cara de la pieza'; h = seg('soloPlana', [[false, 'Elegir automático'], [true, 'Solo lo plano']], o.soloPlana); }
     else {
@@ -91,7 +98,8 @@ function panel() {
       <p class="nota">${z.length > 1 ? z.length + ' caras' : 'Cara'} de ${n1(area, 0)} mm²</p>`;
       guia = curva ? 'La superficie crece pareja' : 'Arrastrá la flecha o sumá otra cara';
     }
-  } else if (util === 'pintar') {
+  } else if (util === 'llavero') [h, guia] = panelLlavero();
+  else if (util === 'pintar') {
     const q = o.pinta, listo = q.modo === 'franja' && D.piezas[q.num];
     guia = { pincel: 'Un dedo pinta, con dos girás', cara: 'Tocá la cara que querés pintar', franja: 'Tocá la pieza a la altura que querés', toda: 'Tocá la pieza que querés pintar' }[q.modo];
     h = `${seg('modoP', [['pincel', 'Pincel'], ['cara', 'Cara'], ['franja', 'Franja'], ['toda', 'Toda']], q.modo)}
@@ -135,7 +143,9 @@ function panel() {
     <div class="fila"><button class="linea" data-a="duplicar">Duplicar</button><button class="linea" data-a="separar">Separar</button>${D.piezas.length > 1 ? '<button class="linea" data-a="borrar">Borrar</button>' : ''}</div>` : ''}
     <div class="fila">${D.piezas.length > 1 ? '<button class="linea" data-a="unir">Unir todas</button>' : ''}<button class="linea" data-a="colores">Cambiar los colores</button></div>`;
   }
-  p.innerHTML = h; p.scrollTop = sube; $('#guia').hidden = !guia; $('#guia span').textContent = guia;
+  p.innerHTML = h; p.scrollTop = sube; $('#guia').hidden = !guia; $('#guia span').textContent = guia; if (util === 'llavero') V.fantasma(aroActual()); medidas();
+}
+function medidas() {
   const c = D.piezas.length ? G.caja(visibles().length ? visibles() : D.piezas) : null, t = o.tam && activa < 0 ? o.tam : c?.tam;
   $('#archivo b').textContent = D.piezas.length ? D.nombre : 'Retoque 3D'; $('#archivo span').textContent = t ? t.map(x => n1(x)).join('\u2009×\u2009') + ' mm' : 'STL y 3MF';
   $('#exportar').disabled = !D.piezas.length;
@@ -178,6 +188,67 @@ function tocarPintura(h) {
 }
 function verFranja() { const q = o.pinta, p = D.piezas[q.num]; if (p && q.modo === 'franja') V.verTrazo(q.num, G.pintarZona(p, franja(q.desde, q.hasta), q.tinta + 1, .5), D.filamentos); }
 
+/* ---------- llavero ---------- */
+let pide = null, tLlav, encuadre = 54; // pide: lo que se tocó y todavía no se armó
+const DE_CERO = { fondo: 'afuera', tol: 18, n: 0, suave: 4, mide: 50, relieve: .8, modo: 'parejo', forma: 'contorno', borde: 2, espesor: 3, base: null, sinRelieve: [], conOjal: true, ancho: 8, agujero: 4, afuera: 2, p: null };
+const ql = () => pide?.q || D.llavero.q, LIM = { mide: [8, 250], relieve: [.2, 10], borde: [0, 30], espesor: [.6, 30], ancho: [4, 40], agujero: [1.5, 36], afuera: [-30, 18], tol: [4, 70], suave: [0, 10], n: [1, 4] };
+const DE_IMAGEN = ['fondo', 'tol', 'n', 'suave'];
+let zonasDe = {}; // lo último que se calculó de la imagen: cambiar el ojal o la base no la vuelve a leer
+function zonasL(img, q) { const k = DE_IMAGEN.map(x => q[x]).join(); if (zonasDe.img !== img || zonasDe.k !== k) { const s = L.separarColores(img, q); zonasDe = { img, k, s, b: s.vacia ? null : L.bordes(s) }; } return zonasDe; }
+function rehacer(dq, clave = '') { pide = { q: { ...ql(), ...dq }, clave }; clearTimeout(tLlav); const pesa = clave && DE_IMAGEN.includes(clave); tLlav = setTimeout(() => { const x = pide; pide = null; if (!x || !D.llavero) return; const f = () => armarLlavero(x.q, x.clave); if (pesa && !enCampo()) return trabajar('Leyendo la imagen…', f); try { f(); } catch (e) { fallo(e); } }, clave ? 110 : 0); }
+function armarLlavero(q, clave, img = D.llavero.img, nuevo) {
+  const { s, b } = zonasL(img, q); if (s.vacia) throw Error(q.fondo === 'dejar' ? 'La imagen quedó vacía. Probá con otra.' : 'Con ese ajuste se borró toda la imagen. Probá sacando menos fondo o dejándolo.');
+  const viejo = nuevo ? null : D.llavero, cols = s.colores, k = q.mide / Math.max(b.ancho, b.alto); let fil = D.filamentos, base = q.base, sin = q.sinRelieve;
+  if (viejo?.colores.join() !== cols.join()) { // cambió la paleta: lo que se eligió a mano se mantiene si el color sigue estando
+    const era = viejo ? cols.map(c => viejo.colores.findIndex(x => L.distintos(x, c) < 12)) : []; sin = sin.length ? cols.flatMap((_, i) => sin.includes(era[i]) ? [i] : []) : sin;
+    const l = cols.map((c, i) => era[i] >= 0 && viejo.colores[era[i]] !== D.filamentos[era[i]] ? D.filamentos[era[i]] : c); for (const c of ['#2b2f36', '#e8e4da', '#d8432f', '#f0b429', '#2f6fd1', '#3f9b57']) if (l.length < 4 && l.every(x => L.distintos(x, c) > 18)) l.push(c);
+    const eraBase = viejo && D.filamentos[base]; fil = l; base = q.baseElegida && eraBase ? l.reduce((a, c, i) => L.distintos(c, eraBase) < L.distintos(l[a], eraBase) ? i : a, 0) : null;
+  }
+  if (base === null) { const o1 = fil.map((c, i) => [L.luz(c), i]).sort((a, c) => a[0] - c[0]), claro1 = cols.length === 1 && L.luz(cols[0]) < 90; base = claro1 ? o1[o1.length - 1][1] : o1[0][1]; } // la base va en el más oscuro, salvo que la imagen ya sea toda oscura
+  q = { ...q, base, sinRelieve: sin }; q.agujero = Math.min(q.agujero, q.ancho - 2); q.afuera = Math.max(-30, Math.min(q.afuera, q.ancho / 2 - .6));
+  const zonas = b.zonas.map((p, i) => ({ ve: !sin.includes(i), polis: p.map(l => l.map(([x, y]) => [x * k, y * k])) })), r = G.llavero(zonas, b.todo.map(l => l.map(([x, y]) => [x * k, y * k])), { ...q, ojal: q.conOjal ? q : null, primero: q.base }), pr = (x, nombre, color) => ({ nombre, color, pintura: null, v: x.v, t: x.t, cerrada: true, delLlavero: true });
+  const hechas = [pr(r.base, 'Base', base), ...r.relieves.map(x => pr(x, L.nombreColor(fil[x.i]), x.i))], otras = nuevo ? [] : D.piezas.filter(p => !p.delLlavero), pierde = !nuevo && retocado();
+  cambiar([...hechas, ...otras], { filamentos: fil, llavero: { img, q, colores: cols, transparente: s.transparente, hechas: hechas.map(p => [p.v, p.color]), contorno: r.contorno, ojal: r.ojal }, ...nuevo }, clave);
+  const mayor = Math.max(...G.caja(D.piezas).tam); if (!nuevo && Math.abs(Math.log(mayor / encuadre)) > .3) { V.encuadrar(G.caja(D.piezas)); encuadre = mayor; } else if (nuevo) encuadre = mayor;
+  if (pierde) avisar('Rehice el llavero desde la imagen y se fueron los retoques de las otras herramientas. Con deshacer vuelven.', 6500); else if (r.islas > 1 && nuevo) avisar('La imagen tiene ' + r.islas + ' partes sueltas: la base las une.', 5000);
+}
+const retocado = () => { const l = D.piezas.filter(p => p.delLlavero), h = D.llavero.hechas; return l.length !== h.length || l.some((p, i) => p.v !== h[i][0] || p.color !== h[i][1] || p.pintura); };
+function cambiosL() { // cuántas veces cambia de filamento la impresora, con capas de 0,2 mm
+  const { q } = D.llavero, l = D.piezas.filter(p => p.delLlavero).slice(1).map(p => p.color), d = new Set(l).size; if (!d) return 0;
+  return q.modo === 'escalones' ? l.reduce((s, c, i) => s + (c !== (i ? l[i - 1] : q.base)), 0) : Math.max(0, Math.round(q.relieve / .2) - 1) * (d - 1) + (l.includes(q.base) ? d - 1 : d);
+}
+function panelLlavero() {
+  const q = ql(), l = D.llavero, P = o.parte, P2 = (k, t, inc, u = 'mm') => paso('L_' + k, t, q[k], u, inc), barra = (k, t) => `<label class="dato">${t}<input type="range" id="i-L_${k}" data-r="L_${k}" min="${LIM[k][0]}" max="${LIM[k][1]}" step="1" value="${q[k]}"></label>`;
+  let h = seg('parteL', [['imagen', 'Imagen'], ['base', 'Base'], ['ojal', 'Ojal']], P);
+  if (P === 'imagen') {
+    h += `<div class="fila">${P2('mide', 'Lado más largo', 1)}${P2('relieve', 'Relieve', .2)}</div>
+    <div class="fila" style="align-items:end"><div class="tintas" style="flex-wrap:wrap">${l.colores.map((_, i) => `<button data-a="colorL" data-x="${i}" class="${q.sinRelieve.includes(i) ? 'plano' : ''}" aria-label="Color ${i + 1}: ${L.nombreColor(D.filamentos[i])}" style="background:${D.filamentos[i]};color:${claro(D.filamentos[i]) ? '#111' : '#fff'}">${i + 1}</button>`).join('')}</div><div class="fijo" style="width:112px">${paso('L_n', 'Colores', l.colores.length, '')}</div></div>
+    ${l.transparente ? '' : seg('fondoL', [['afuera', 'Sacar fondo'], ['todo', 'Y los huecos'], ['dejar', 'Dejarlo']], q.fondo)}
+    <div class="fila">${barra('suave', 'Suavizar los bordes')}${l.transparente || q.fondo === 'dejar' ? '' : barra('tol', 'Cuánto fondo sacar')}</div>
+    ${l.colores.length - q.sinRelieve.length > 1 ? seg('modoL', [['parejo', 'Al mismo nivel'], ['escalones', 'En escalones']], q.modo) : ''}<p class="nota">${cambiosL() ? `Unos ${cambiosL()} cambios de filamento con capas de 0,2 mm.${q.modo === 'parejo' && cambiosL() > 5 ? ' En escalones gasta menos.' : ''}` : 'Sin cambios de filamento.'}</p>`;
+  } else if (P === 'base') h += `${seg('formaL', [['contorno', 'Contorno'], ['redonda', 'Redonda'], ['recta', 'Rectangular']], q.forma)}<div class="fila">${P2('borde', 'Borde', .5)}${P2('espesor', 'Espesor', .2)}</div><div class="fila"><div class="tintas">${muestras('baseL', q.base)}</div><button class="linea fijo" data-a="colores">Colores</button></div>`;
+  else h += `${seg('conOjalL', [[true, 'Con ojal'], [false, 'Sin ojal']], q.conOjal)}${q.conOjal ? `<div class="fila">${P2('ancho', 'Diámetro', .5)}${P2('agujero', 'Agujero', .5)}</div><div class="fila">${P2('afuera', 'Hacia afuera', .5)}<button class="linea" data-a="ojalArriba" style="align-self:end;height:46px">Llevar arriba</button></div>` : ''}`;
+  if (retocado()) h += '<p class="nota">Retocaste el llavero con otra herramienta. Si cambiás algo acá, se arma de nuevo sin esos retoques.</p>';
+  return [h, P === 'ojal' && q.conOjal ? 'Arrastrá el ojal por el borde' : P === 'imagen' ? 'Tocá un color para cambiarlo' : ''];
+}
+let aro = {}; const aroEn = (c, q) => { const k = [q.ancho, q.agujero, q.espesor].join(); if (aro.k !== k) { const cil = d => ({ pintura: null, ...G.forma('cilindro', { ancho: d, alto: q.espesor + .3 }) }); aro = { k, p: G.combinar(cil(q.ancho + .1), [cil(q.agujero)], 'resta') }; } return G.mover(aro.p, [c[0], c[1], -.15]); };
+const aroActual = () => { const { q, ojal } = D.llavero; return o.parte === 'ojal' && ojal && !retocado() ? [aroEn(ojal.c, q)] : []; };
+function llevarOjal(p) { // p: dónde está el dedo sobre la base
+  const { q, contorno, ojal } = D.llavero, e = G.enBorde(contorno, p); o.ojal = [(e.p[0] - ojal.k[0]) / (ojal.t[0] || 1), (e.p[1] - ojal.k[1]) / (ojal.t[1] || 1)]; V.fantasma([aroEn([e.p[0] + e.n[0] * q.afuera, e.p[1] + e.n[1] * q.afuera], q)]);
+}
+const FIRMAS = [[0x89, 0x50, 0x4e, 0x47], [0xff, 0xd8, 0xff], [0x47, 0x49, 0x46, 0x38], [0x42, 0x4d]], esImagen = (b, n = '') => FIRMAS.some(f => f.every((x, i) => b[i] === x)) || String.fromCharCode(...b.subarray(8, 12)) === 'WEBP' || String.fromCharCode(...b.subarray(4, 8)) === 'ftyp' || /\.(png|jpe?g|webp|gif|bmp|avif|heic)$/i.test(n);
+async function abrirImagen(nombreArchivo, bytes) {
+  await trabajar('Leyendo la imagen…', async () => {
+    let m; try { m = await createImageBitmap(new Blob([bytes])); } catch { throw Error('No pude leer esa imagen. Probá con una en JPG, PNG o WebP.'); }
+    const k = Math.min(1, 480 / Math.max(m.width, m.height)), w = Math.max(2, Math.round(m.width * k)), h = Math.max(2, Math.round(m.height * k)), c = document.createElement('canvas'); let de = m, dw = m.width, dh = m.height; // achicar de a mitades conserva los trazos finos
+    const pasa = (a, b) => { const t = document.createElement('canvas'); t.width = a; t.height = b; const x = t.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(de, 0, 0, a, b); de = t; dw = a; dh = b; }; while (dw > 2 * w) pasa(Math.ceil(dw / 2), Math.ceil(dh / 2));
+    c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(de, 0, 0, w, h); m.close(); const img = { w, h, d: x.getImageData(0, 0, w, h).data }; let q = { ...DE_CERO }; const { s } = zonasL(img, q);
+    if (!s.transparente && s.parejo < .6) q = { ...q, fondo: 'dejar', n: 4, forma: 'recta' }; else if (s.vacia) q.fondo = 'dejar'; pide = null; $('#aviso').hidden = true; // sin un fondo liso es una foto: va entera y en 4 tonos
+    ejemplo = false; activa = -1; util = 'llavero'; o.parte = 'imagen';
+    armarLlavero(q, '', img, { nombre: nombreArchivo.replace(/\.\w+$/, '') || 'Llavero' }); V.encuadrar(G.caja(D.piezas), [-.22, -.75, 1.25]);
+  });
+}
+
 /* ---------- tamaño, giro, movimiento ---------- */
 const escala = () => { const { base: c, tam: t } = o, k = t.map((x, i) => x / c.tam[i]); return [k[0], 0, 0, 0, 0, k[1], 0, 0, 0, 0, k[2], 0, c.centro[0] * (1 - k[0]), c.centro[1] * (1 - k[1]), c.min[2] * (1 - k[2]), 1]; };
 const rotar = (eje, g, c) => { const a = g * Math.PI / 180, s = Math.sin(a), q = Math.cos(a), [i, j] = [[1, 2], [2, 0], [0, 1]][eje], m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; m[5 * i] = q; m[5 * j] = q; m[4 * i + j] = s; m[4 * j + i] = -s; for (let f = 0; f < 3; f++) m[12 + f] = c[f] - (m[f] * c[0] + m[4 + f] * c[1] + m[8 + f] * c[2]); return m; };
@@ -219,6 +290,11 @@ function ubicar(h) {
 
 /* ---------- acciones ---------- */
 const A = {
+  parteL(x) { o.parte = x; panel(); }, fondoL(x) { rehacer({ fondo: x }, 'fondo'); }, modoL(x) { rehacer({ modo: x }); }, formaL(x) { rehacer({ forma: x }); }, baseL(x) { rehacer({ base: +x, baseElegida: true }); }, conOjalL(x) { rehacer({ conOjal: x === 'true' }); }, ojalArriba() { rehacer({ p: null }); },
+  colorL(x) { const i = +x, q = ql(); hoja(`<h2>Color ${i + 1}</h2><label class="marca"><input type="color" id="i-colL" value="${D.filamentos[i]}" style="width:56px;height:40px;border:0;padding:0;background:none">Filamento de esta parte</label><label class="marca"><input type="checkbox" id="i-planoL" ${q.sinRelieve.includes(i) ? 'checked' : ''}>Sin relieve: que se vea la base</label><button class="lleno">Listo</button>`, () => {
+    const c = $('#i-colL').value, sin = q.sinRelieve.filter(k => k !== i); if ($('#i-planoL').checked) sin.push(i); if (sin.length >= D.llavero.colores.length) { avisar('Tiene que quedar al menos un color con relieve.'); return; }
+    if (c !== D.filamentos[i]) cambiar(D.piezas, { filamentos: D.filamentos.map((f, k) => k === i ? c : f) }); if (sin.join() !== q.sinRelieve.join()) rehacer({ sinRelieve: sin });
+  }); },
   soloPlana(x) { o.soloPlana = x === 'true'; panel(); }, nada() { soltar(); panel(); },
   extruir() { const { num, tris } = sel, p = D.piezas[num]; trabajar(o.d > 0 ? 'Extruyendo…' : 'Hundiendo…', () => { const q = G.extruir(p, tris, o.d, o.margen); o.d = 5; o.margen = 0; conPieza(num, q); avisar('Listo. Si no era eso, tocá deshacer.'); }); },
   apoyar() { // gira para que la cara mire hacia abajo
@@ -267,6 +343,7 @@ const A = {
 };
 function poner(k, x) { // un número cambió, desde el teclado, los botones o la flecha
   if (!Number.isFinite(x)) return; const c = o.base;
+  if (k.startsWith('L_')) { k = k.slice(2); return rehacer({ [k]: Math.min(LIM[k][1], Math.max(LIM[k][0], x)) }, k); }
   const q = o.pinta; if (k === 'pincel') { q.pincel = Math.min(60, Math.max(.8, x)); const h = V.alCentro(); if (h) V.verPincel(h, q.pincel / 2, D.filamentos[q.tinta], 900); return; }
   if (k === 'desde') { q.desde = Math.max(0, x); q.hasta = Math.max(q.hasta, q.desde + .2); return verFranja(); } if (k === 'hasta') { q.hasta = Math.max(.2, x); q.desde = Math.min(q.desde, q.hasta - .2); return verFranja(); }
   if (k === 'd') { o.d = Math.max(-500, Math.min(500, x)); verCara(); } else if (k === 'margen') { o.margen = x; verCara(); }
@@ -276,7 +353,7 @@ function poner(k, x) { // un número cambió, desde el teclado, los botones o la
   else if (/^m\d$/.test(k)) { o.mov[+k[1]] = x; V.previa([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...o.mov, 1], elegidas()); }
   else if (k === 'corte') o.corte = x; else if (['dx', 'dy', 'vuelta'].includes(k)) { o[k] = x; verForma(); } else { o.f[k] = Math.max(.2, x); verForma(); }
 }
-const valor = k => k in o.pinta ? o.pinta[k] : k === 'd' || k === 'margen' || k === 'giro' || k === 'dx' || k === 'dy' || k === 'vuelta' ? o[k] : /^t/.test(k) ? (o.tam || o.base.tam)[+k[1]] : /^m\d/.test(k) ? o.mov[+k[1]] : k === 'corte' ? o.corte : o.f[k];
+const valor = k => k === 'L_n' ? ql().n || D.llavero.colores.length : k.startsWith('L_') ? ql()[k.slice(2)] : k in o.pinta ? o.pinta[k] : k === 'd' || k === 'margen' || k === 'giro' || k === 'dx' || k === 'dy' || k === 'vuelta' ? o[k] : /^t/.test(k) ? (o.tam || o.base.tam)[+k[1]] : /^m\d/.test(k) ? o.mov[+k[1]] : k === 'corte' ? o.corte : o.f[k];
 
 /* ---------- eventos ---------- */
 document.addEventListener('click', e => {
@@ -303,7 +380,7 @@ function cifras(menos) { // actualiza los demás campos sin perder el que se est
 }
 // Salir de un campo tocando «Aplicar» dispara primero este evento: si el panel se rearmara ahí, el toque se perdería
 let abajo = false; const panelLuego = () => { clearTimeout(tPanel); tPanel = setTimeout(() => abajo ? panelLuego() : panel(), 350); };
-addEventListener('pointerdown', () => abajo = true, true); for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => abajo = false, true);
+addEventListener('pointerdown', e => { abajo = true; agarrado = e.target.type === 'range'; }, true); for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => abajo = agarrado = false, true);
 $('#panel').addEventListener('change', e => { if (e.target.id === 'i-pasante') { o.pasante = e.target.checked; verForma(); } if (e.target.id === 'i-cuida') o.pinta.cuida = e.target.checked; if (e.target.dataset.n || e.target.id === 'i-pasante' || e.target.dataset.r) panelLuego(); });
 $('#panel').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
 $('#panel').addEventListener('focusin', e => { if (e.target.dataset.n) e.target.select(); });
@@ -312,12 +389,13 @@ document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.ke
 let d0 = 0, tirando = false;
 V.gestos({
   toque(h) {
-    if (util === 'cara') tocarCara(h); else if (util === 'pintar') tocarPintura(h); else if (util === 'forma') ubicar(h);
+    if (util === 'cara') tocarCara(h); else if (util === 'pintar') tocarPintura(h); else if (util === 'forma') ubicar(h); else if (util === 'llavero') { if (h && o.parte === 'ojal' && D.llavero.ojal) { llevarOjal(h.p); rehacer({ p: o.ojal }); } else if (h && o.parte === 'imagen' && D.piezas[h.num].delLlavero && D.llavero.hechas[0][0] !== D.piezas[h.num].v) A.colorL(D.piezas[h.num].color); }
     else if (h && D.piezas.length > 1 && ['piezas', 'tamano', 'ubicar', 'cortar'].includes(util)) A.activa(h.num === activa ? -1 : h.num);
   },
   flecha(x) { if (!tirando) { tirando = true; d0 = o.d; } const d = Math.round((d0 + x) * 5) / 5; if (d !== o.d) { poner('d', d); panel(); } }, // de a 0,2 mm: una capa
   pincel: () => util === 'pintar' && o.pinta.modo === 'pincel' && D.piezas.length > 0, trazo: pincelar,
-  puedeForma: () => util === 'forma' && o.lugar && G.suma(G.suma(o.lugar.p, G.ejes(o.lugar.n).u, o.dx), G.ejes(o.lugar.n).w, o.dy), forma: ubicar,
+  enPlano: () => util === 'llavero' ? D.llavero.q.espesor : null, soltada() { if (util === 'llavero' && o.ojal) { rehacer({ p: o.ojal }); o.ojal = null; } },
+  puedeForma: () => util === 'llavero' ? o.parte === 'ojal' && D.llavero.ojal && !retocado() && [...D.llavero.ojal.c, D.llavero.q.espesor] : util === 'forma' && o.lugar && G.suma(G.suma(o.lugar.p, G.ejes(o.lugar.n).u, o.dx), G.ejes(o.lugar.n).w, o.dy), forma: h => util === 'llavero' ? llevarOjal(h.p) : ubicar(h),
 });
 addEventListener('pointerup', () => tirando = false, true); addEventListener('pointercancel', () => tirando = false, true);
 
@@ -331,20 +409,22 @@ $('#archivo').onclick = () => {
 
 /* ---------- abrir ---------- */
 async function recibir(nombreArchivo, bytes) {
+  if (esImagen(bytes, nombreArchivo)) return abrirImagen(nombreArchivo, bytes);
   const r = await trabajar('Abriendo ' + nombreArchivo + '…', () => leer(nombreArchivo, bytes)); if (!r) return;
   const sigue = pl => trabajar('Revisando la malla…', () => {
     let l = pl.piezas.map(p => G.preparar(p)).filter(p => p.t.length); if (!l.length) throw Error('El archivo no tiene ninguna pieza con volumen.');
     const c = G.caja(l); l = l.map(p => G.mover(p, [-c.centro[0], -c.centro[1], -c.min[2]])); const f = (r.filamentos || []).slice(); while (f.length < 4) f.push(COLORES[f.length]);
-    ejemplo = false; activa = -1; util = 'cara'; cambiar(l, { filamentos: f, nombre: nombreArchivo.replace(/\.(stl|3mf)$/i, '') }); V.encuadrar(G.caja(l), [-.62, -1, .72]);
+    ejemplo = false; activa = -1; util = 'cara'; cambiar(l, { filamentos: f, llavero: null, nombre: nombreArchivo.replace(/\.(stl|3mf)$/i, '') }); V.encuadrar(G.caja(l), [-.62, -1, .72]);
     const arr = l.map(p => p.arreglo).filter(Boolean), m = Math.max(...c.tam), rota = l.some(p => !p.cerrada);
     avisar(rota ? 'La malla tiene huecos que no pude cerrar: podés verla, escalarla y exportarla, pero no cambiarle la forma.' : arr.length ? arr[0] : m < 5 ? 'Mide menos de 5 mm. Si vino en pulgadas, pasala a mm en Tamaño.' : r.omitidas ? 'Listo. No cargué los modificadores ni los soportes del proyecto.' : 'Listo para editar.', rota || arr.length || m < 5 ? 6000 : 2600);
   });
   if (r.placas.length > 1) hoja(`<h2>¿Qué placa abrís?</h2><p class="nota">El proyecto trae ${r.placas.length}.</p>${r.placas.map((p, i) => `<button class="linea" value="${i}">${E(p.nombre || 'Placa ' + (i + 1))} · ${p.piezas.length} ${p.piezas.length > 1 ? 'piezas' : 'pieza'}</button>`).join('')}`, b => { sigue(r.placas[+b.value]); });
   else await sigue(r.placas[0]);
 }
-$('#abrir').onclick = () => $('#elegir').click();
-$('#elegir').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (!/\.(stl|3mf)$/i.test(f.name)) return avisar('Ese archivo no es .stl ni .3mf.'); recibir(f.name, new Uint8Array(await f.arrayBuffer())); };
-addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', async e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && /\.(stl|3mf)$/i.test(f.name)) recibir(f.name, new Uint8Array(await f.arrayBuffer())); });
+$('#abrir').onclick = () => hoja(`<h2>Abrir</h2><button class="linea alta" value="3d">${I('M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9')}<span><b>Pieza STL o 3MF</b>Para verla, editarla y pintarla</span></button><button class="linea alta" value="img">${I(UTIL.llavero[1])}<span><b>Llavero desde una imagen</b>Dibujo, logo o foto en JPG, PNG o WebP</span></button>`, b => { const e = $('#elegir'); if (b.value === 'img') e.accept = 'image/*'; else e.removeAttribute('accept'); e.click(); });
+const SIRVE = /\.(stl|3mf|png|jpe?g|webp|gif|bmp|avif|heic)$/i;
+$('#elegir').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const b = new Uint8Array(await f.arrayBuffer()); if (!SIRVE.test(f.name) && !esImagen(b)) return avisar('Ese archivo no es una imagen, un .stl ni un .3mf.'); recibir(f.name, b); };
+addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', async e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && SIRVE.test(f.name)) recibir(f.name, new Uint8Array(await f.arrayBuffer())); });
 
 /* ---------- exportar ---------- */
 const bajar = Promise.resolve(window.bajar); // quien muestre la app puede poner su propia forma de guardar
@@ -393,8 +473,8 @@ function deEjemplo() { // soporte en L con refuerzo y agujeros
   try { await G.iniciar(Fabrica, Uint8Array.from(atob(binario), c => c.charCodeAt(0))); } catch (e) { console.error(e); $('#espera').textContent = 'Este navegador no pudo iniciar el editor. Probá actualizar Chrome.'; return; }
   $('#espera').hidden = true; if (nativo && await window.abrirExterno()) return;
   const g = await recuperar();
-  if (g?.piezas?.length) { D = g; ejemplo = false; refrescar(); avisar('Seguís donde habías dejado.'); }
-  else { D = { ...D, nombre: 'Soporte', piezas: [deEjemplo()] }; refrescar(); avisar('Es una pieza de ejemplo. Abrí la tuya con la carpeta de arriba.', 6000); }
+  if (g?.piezas?.length) { D = { llavero: null, ...g }; if (D.llavero) util = 'llavero'; ejemplo = false; refrescar(); avisar('Seguís donde habías dejado.'); }
+  else { D = { ...D, nombre: 'Soporte', piezas: [deEjemplo()] }; refrescar(); avisar('Es una pieza de ejemplo. Con la carpeta de arriba abrís la tuya o una imagen.', 6000); }
   V.encuadrar(G.caja(D.piezas), [-.62, -1, .72]); window.listo = true;
 })();
-window.prueba = { C, pincelar, G, V, o, get D() { return D; }, get sel() { return sel; }, recibir, escribir3MF, escribirSTL, tocarCara };
+window.prueba = { L, abrirImagen, C, pincelar, G, V, o, get D() { return D; }, get sel() { return sel; }, recibir, escribir3MF, escribirSTL, tocarCara };

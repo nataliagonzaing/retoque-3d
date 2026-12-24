@@ -49,6 +49,15 @@
                 <data android:mimeType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
+
+            <!-- «Compartir» una imagen desde la galería la abre como llavero -->
+            <intent-filter android:label="Hacer un llavero">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/png" />
+                <data android:mimeType="image/jpeg" />
+                <data android:mimeType="image/webp" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

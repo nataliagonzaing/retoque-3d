@@ -114,11 +114,30 @@ ok("abre un archivo de otra app", abs(p.js("prueba.G.caja(prueba.D.piezas).tam[2
 ok("y conserva la pintura", p.js("prueba.D.piezas[0].pintura.some(c=>c.length>2)"))
 foto("abierto")
 
+# Compartir una imagen desde otra app arma un llavero. La imagen sale de la misma pieza: un dibujo cualquiera con fondo liso
+p.js("""(async()=>{const c=document.createElement('canvas');c.width=c.height=600;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,600,600);
+for(const [f,r,a] of [['#14141e',250,0],['#e0a020',220,0],['#14141e',35,-80],['#14141e',35,80]]){x.fillStyle=f;x.beginPath();x.arc(300+a,300-(a?60:0),r,0,7);x.fill()}
+const b=new Uint8Array(await (await new Promise(s=>c.toBlob(s,'image/png'))).arrayBuffer());Nativo.guardarInicio('Carita.png');Nativo.guardarParte(btoa(String.fromCharCode(...b)));Nativo.guardarFin(false)})()""")
+num = espera_archivo("Carita.png")
+adb("shell", "input", "keyevent", "KEYCODE_HOME")
+adb("shell", "am", "start", "-a", "android.intent.action.SEND", "-n", f"{APP}/.MainActivity", "-t", "image/png", "--eu", "android.intent.extra.STREAM", f"content://media/external/downloads/{num}")
+p.espera("prueba.D.llavero&&prueba.D.piezas.length===3")
+ok("una imagen compartida arma el llavero", p.js("prueba.D.llavero.colores.length") == 2)
+foto("llavero")
+p.js("document.querySelector('#panel [data-x=ojal]').click()")
+time.sleep(1)
+a = p.js("prueba.V.enPantalla([...prueba.D.llavero.ojal.c,3]).map(x=>x*devicePixelRatio)")
+b = p.js("prueba.V.enPantalla([32,0,3]).map(x=>x*devicePixelRatio)")
+adb("shell", "input", "swipe", *(str(round(v)) for v in (a[0] + dx, a[1] + dy, b[0] + dx, b[1] + dy, 700)))
+p.espera("prueba.D.llavero.ojal.c[0]>20")
+ok("el ojal se arrastra con el dedo", True)
+foto("ojal")
+
 # El trabajo sobrevive a un cierre forzado
 time.sleep(3)
 adb("shell", "am", "force-stop", APP)
 p = abrir()
 p.espera("window.listo === true")
-ok("recupera el trabajo", abs(p.js("prueba.G.caja(prueba.D.piezas).tam[2]") - antes - 5) < .01)
+ok("recupera el llavero", p.js("prueba.D.llavero.ojal.c[0]>20&&prueba.D.piezas.length===3"))
 adb("shell", "input", "keyevent", "KEYCODE_HOME")
 print("Todo bien")
