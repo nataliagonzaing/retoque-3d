@@ -189,6 +189,12 @@ for a in archivos:
             texto = open(g, errors="replace").read()
             print("LAMINADO", {k: (re.search(rf"^; {k} = (.*)$", texto, re.M) or [0, "?"])[1][:110] for k in ("printer_settings_id", "print_settings_id", "filament_settings_id", "filament_colour", "curr_bed_type", "layer_height", "nozzle_temperature", "textured_plate_temp", "outer_wall_speed", "sparse_infill_density", "enable_prime_tower", "flush_volumes_matrix", "different_settings_to_system")})
             print("   primera cama", re.findall(r"^M1[49]0 S\d+", texto, re.M)[:3], "tiempo", re.findall(r"total estimated time: ([^\n]*)", texto)[:1], "cambios", len(re.findall(r"^T[0-3]\s*$", texto, re.M)))
+            print("   gramos", re.findall(r"^; (?:total )?filament (?:weight|used|flush|cost)[^\n]*", texto, re.M)[:12], "purga", re.findall(r"flush_volumes_matrix = ([^\n]*)", texto)[:1])
+            if "gato" in a:
+                por = collections.defaultdict(list)
+                for q in recorridos(g):
+                    por[q[0]].append(q)
+                print("   capas", {z: cuenta(l) for z, l in sorted(por.items()) if z > 2.9})
             for k, v in comparar(os.path.basename(a)[:-4], recorridos(g)).items() if isinstance(comparar(os.path.basename(a)[:-4], recorridos(g)), dict) else []:
                 print("   >>", k, v)
     p.kill()
