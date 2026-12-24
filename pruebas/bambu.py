@@ -199,8 +199,20 @@ for a in archivos:
                     if not re.match(r"G[0123] ", l): continue
                     v = {q[0]: float(q[1:]) for q in l.split(";")[0].split()[1:] if re.fullmatch(r"[XYZEIJ]-?[\d.]+", q)}
                     nx, ny, z = v.get("X", x), v.get("Y", y), v.get("Z", z)
-                    if v.get("E", 0) > 0 and (nx, ny) != (x, y) and abs(z - 3.8) < .01 and max(abs(nx - 128), abs(ny - 128)) < 42 and max(abs(x - 128), abs(y - 128)) < 42:
-                        b += struct.pack("<5hB", *(round((q - 128) * 500) for q in (x, y, nx, ny)), round(an * 1000), T)
+                    if v.get("E", 0) > 0 and abs(z - 3.8) < .01 and max(abs(nx - 128), abs(ny - 128)) < 42 and max(abs(x - 128), abs(y - 128)) < 42:
+                        pts = [(x, y), (nx, ny)]
+                        if l[1] in "23" and l[2] == " ":
+                            import math
+                            cx, cy = x + v.get("I", 0), y + v.get("J", 0)
+                            a0, a1 = math.atan2(y - cy, x - cx), math.atan2(ny - cy, nx - cx)
+                            g_ = (a0 - a1 if l[1] == "2" else a1 - a0) % (2 * math.pi) or 2 * math.pi
+                            R = math.hypot(x - cx, y - cy)
+                            n = max(1, math.ceil(g_ * R / .8))
+                            sg = -1 if l[1] == "2" else 1
+                            pts = [(cx + R * math.cos(a0 + sg * g_ * k / n), cy + R * math.sin(a0 + sg * g_ * k / n)) for k in range(n + 1)]
+                        for (px, py), (qx, qy) in zip(pts, pts[1:]):
+                            if (px, py) != (qx, qy):
+                                b += struct.pack("<4hHB", *(round((q - 128) * 500) for q in (px, py, qx, qy)), round(an * 1000), T)
                     x, y = nx, ny
                 t = base64.b64encode(zlib.compress(bytes(b), 9)).decode(); print("CAPA", len(b) // 11, len(t))
                 for i in range(0, len(t), 4000): print("CAPA:" + t[i:i + 4000])
