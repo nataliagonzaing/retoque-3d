@@ -28,4 +28,4 @@ jobs:
         run: |
           mkdir -p capturas guardados
           ldd /tmp/b/squashfs-root/bin/bambu-studio | grep "not found" || true
-          xvfb-run -a -s "-screen 0 1600x1000x24 +extension GLX" bash -c 'openbox & sleep 1; python3 pruebas/bambu.py /tmp/b/squashfs-root/AppRun muestras/gato-parejo.3mf muestras/gato-escalones.3mf'
+          xvfb-run -a -s "-screen 0 1600x1000x24 +extension GLX" bash -c 'openbox & sleep 1; python3 pruebas/bambu.py /tmp/b/squashfs-root/AppRun muestras/sello50.3mf'

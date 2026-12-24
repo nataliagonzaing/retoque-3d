@@ -190,6 +190,20 @@ for a in archivos:
             print("LAMINADO", {k: (re.search(rf"^; {k} = (.*)$", texto, re.M) or [0, "?"])[1][:110] for k in ("printer_settings_id", "print_settings_id", "filament_settings_id", "filament_colour", "curr_bed_type", "layer_height", "nozzle_temperature", "textured_plate_temp", "outer_wall_speed", "sparse_infill_density", "enable_prime_tower", "flush_volumes_matrix", "different_settings_to_system")})
             print("   primera cama", re.findall(r"^M1[49]0 S\d+", texto, re.M)[:3], "tiempo", re.findall(r"total estimated time: ([^\n]*)", texto)[:1], "cambios", len(re.findall(r"^T[0-3]\s*$", texto, re.M)))
             print("   gramos", re.findall(r"^; (?:total )?filament (?:weight|used|flush|cost)[^\n]*", texto, re.M)[:12], "purga", re.findall(r"flush_volumes_matrix = ([^\n]*)", texto)[:1])
+            if "sello" in a:
+                import base64, struct, zlib
+                T = x = y = z = 0; an = .42; b = bytearray()
+                for l in open(g, errors="replace"):
+                    m = re.match(r"; LINE_WIDTH: ([\d.]+)", l); an = float(m.group(1)) if m else an
+                    m = re.match(r"\s*T(\d)\s*(;|$)", l); T = int(m.group(1)) if m else T
+                    if not re.match(r"G[0123] ", l): continue
+                    v = {q[0]: float(q[1:]) for q in l.split(";")[0].split()[1:] if re.fullmatch(r"[XYZEIJ]-?[\d.]+", q)}
+                    nx, ny, z = v.get("X", x), v.get("Y", y), v.get("Z", z)
+                    if v.get("E", 0) > 0 and (nx, ny) != (x, y) and abs(z - 3.8) < .01 and max(abs(nx - 128), abs(ny - 128)) < 34 and max(abs(x - 128), abs(y - 128)) < 34:
+                        b += struct.pack("<5hB", *(round((q - 128) * 500) for q in (x, y, nx, ny)), round(an * 1000), T)
+                    x, y = nx, ny
+                t = base64.b64encode(zlib.compress(bytes(b), 9)).decode(); print("CAPA", len(b) // 11, len(t))
+                for i in range(0, len(t), 4000): print("CAPA:" + t[i:i + 4000])
             if "gato" in a:
                 por = collections.defaultdict(list)
                 for q in recorridos(g):
